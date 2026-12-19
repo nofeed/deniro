@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: cachix/install-nix-action@v31
+      - uses: cachix/cachix-action@v16
+        with:
+          name: devenv
+      - name: Install devenv
+        run: nix profile add nixpkgs#devenv
+      - uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+            priv/plts
+          key: ${{ runner.os }}-${{ hashFiles('devenv.lock', 'devenv.nix', 'mix.lock') }}
+      - name: Run every check
+        run: devenv test
+      # Not under `services`, which needs a published image. Medallion has none.
+      - name: Start medallion
+        run: docker compose --file test/medallion/compose.yaml up --build --detach --wait
+      - name: Run the integration tests
+        run: devenv shell check-integration
+      - name: Show the log of medallion
+        if: failure()
+        run: docker compose --file test/medallion/compose.yaml logs

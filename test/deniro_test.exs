@@ -1,0 +1,407 @@
+defmodule DeniroTest do
+  use ExUnit.Case, async: true
+
+  import Deniro.Server, only: [client: 0, client: 1, example: 1, query: 1, respond: 3, respond: 4]
+
+  alias Deniro.{
+    ApiRoot,
+    Collection,
+    Discovery,
+    Envelope,
+    Error,
+    Manifest,
+    ManifestRecord,
+    Server,
+    Status,
+    StatusDetails,
+    UpcaseDecoder,
+    Versions
+  }
+
+  setup do
+    Req.Test.stub(Deniro, &Server.examples/1)
+    Req.Test.stub(Server, &Server.examples/1)
+  end
+
+  doctest Deniro
+
+  @collection "91a7b528-80eb-42ed-a74d-c6fbd5a26116"
+  @indicator "indicator--252c7c11-daf2-42bd-843b-be65edca9f61"
+
+  defp stub(fun), do: Req.Test.stub(Server, fun)
+  defp stub_body(body, headers \\ []), do: stub(&respond(&1, 200, body, headers))
+
+  # Answers everything with an empty page and reports the request.
+  defp capture do
+    test = self()
+
+    stub(fn conn ->
+      send(test, {:request, conn})
+      respond(conn, 200, %{})
+    end)
+  end
+
+  describe "resources" do
+    test "discovery (section 4.1)" do
+      assert {:ok,
+              %Discovery{
+                title: "Some TAXII Server",
+                contact: "string containing contact information",
+                default: "https://example.com/api2/",
+                api_roots: [_, _, "https://example.net/trustgroup1/"]
+              }} = Deniro.discover(client())
+
+      assert %Discovery{} = Deniro.discover!(client())
+    end
+
+    test "discovery is at the root of the server and needs no API root" do
+      capture()
+      client = client(url: "https://example.com/some/path", api_root: nil)
+      assert {:error, %Error{reason: :invalid_response}} = Deniro.discover(client)
+      assert_received {:request, %{request_path: "/taxii2/", method: "GET"}}
+    end
+
+    test "API root (section 4.2)" do
+      assert {:ok, %ApiRoot{max_content_length: 104_857_600} = api_root} =
+               Deniro.get_api_root(client())
+
+      assert Deniro.get_api_root!(client()) == api_root
+    end
+
+    test "API root of MITRE, whose max_content_length is a string" do
+      stub_body(%{title: "ATT&CK", versions: [], max_content_length: "0"})
+      assert {:ok, %ApiRoot{max_content_length: "0"}} = Deniro.get_api_root(client())
+    end
+
+    test "status (section 4.3)" do
+      id = "2d086da7-4bdc-4f91-900e-d77486753710"
+
+      assert {:ok,
+              %Status{
+                id: ^id,
+                status: "pending",
+                request_timestamp: ~U[2016-11-02 12:34:34.12345Z],
+                total_count: 4,
+                successes: [%StatusDetails{message: nil}],
+                failures: [%StatusDetails{message: "Unable to process object"}],
+                pendings: [%StatusDetails{}, %StatusDetails{}]
+              } = status} = Deniro.get_status(client(), id)
+
+      assert Deniro.get_status!(client(), id) == status
+    end
+
+    test "status without details or timestamp" do
+      stub_body(%{
+        id: "1",
+        status: "complete",
+        total_count: 0,
+        success_count: 0,
+        failure_count: 0,
+        pending_count: 0
+      })
+
+      assert {:ok, %Status{request_timestamp: nil, successes: [], failures: [], pendings: []}} =
+               Deniro.get_status(client(), "1")
+    end
+
+    test "collections (section 5.1)" do
+      assert {:ok, [%Collection{id: @collection}, %Collection{}] = collections} =
+               Deniro.list_collections(client())
+
+      assert Deniro.list_collections!(client()) == collections
+    end
+
+    test "no collections" do
+      stub_body(%{})
+      assert Deniro.list_collections(client()) == {:ok, []}
+    end
+
+    test "collection (section 5.2)" do
+      assert {:ok, %Collection{can_read: true, can_write: false, alias: nil} = collection} =
+               Deniro.get_collection(client(), @collection)
+
+      assert Deniro.get_collection!(client(), @collection) == collection
+    end
+
+    test "manifest (section 5.3)" do
+      assert {:ok, %Manifest{more: false, objects: [first, _]} = manifest} =
+               Deniro.get_manifest(client(), @collection)
+
+      assert %ManifestRecord{
+               date_added: ~U[2016-11-04 03:04:05.100000Z],
+               version: "2016-11-03T12:30:59.000Z",
+               media_type: "application/stix+json;version=2.1"
+             } = first
+
+      assert Deniro.get_manifest!(client(), @collection) == manifest
+    end
+
+    test "envelope (sections 3.7, 5.4 and 5.6)" do
+      assert {:ok,
+              %Envelope{
+                more: true,
+                next: "123456789",
+                objects: [%{"type" => "indicator", "id" => @indicator}],
+                errors: []
+              } = envelope} = Deniro.get_objects(client(), @collection)
+
+      assert Deniro.get_objects!(client(), @collection) == envelope
+      assert Deniro.get_object(client(), @collection, @indicator) == {:ok, envelope}
+      assert Deniro.get_object!(client(), @collection, @indicator) == envelope
+    end
+
+    test "versions (section 5.8)" do
+      assert {:ok, %Versions{more: false, versions: [_, "2016-11-03T12:31:00.000Z"]} = versions} =
+               Deniro.get_object_versions(client(), @collection, @indicator)
+
+      assert Deniro.get_object_versions!(client(), @collection, @indicator) == versions
+    end
+
+    test "empty pages" do
+      stub_body(%{})
+      assert Deniro.get_objects(client(), "c") == {:ok, %Envelope{}}
+      assert Deniro.get_manifest(client(), "c") == {:ok, %Manifest{}}
+      assert Deniro.get_object_versions(client(), "c", "o") == {:ok, %Versions{}}
+    end
+
+    test "unknown properties are kept in custom (section 7.1)" do
+      stub_body(%{title: "T", x_acmeinc_scoring: %{impact: "high"}, description: nil})
+
+      assert {:ok, %Discovery{description: nil, custom: custom}} = Deniro.discover(client())
+      assert custom == %{"x_acmeinc_scoring" => %{"impact" => "high"}}
+    end
+
+    test "dates of the page come from the headers (section 3.2)" do
+      headers = [
+        {"x-taxii-date-added-first", "2016-11-03T12:30:59.000001Z"},
+        {"x-taxii-date-added-last", "2016-11-03T14:30:59.5+02:00"}
+      ]
+
+      stub_body(%{}, headers)
+
+      for {:ok, page} <- [
+            Deniro.get_objects(client(), "c"),
+            Deniro.get_manifest(client(), "c"),
+            Deniro.get_object_versions(client(), "c", "o")
+          ] do
+        assert page.date_added_first == ~U[2016-11-03 12:30:59.000001Z]
+        assert page.date_added_last == ~U[2016-11-03 12:30:59.5Z]
+      end
+    end
+
+    test "a date header that is not a timestamp is nil" do
+      stub_body(%{}, [{"x-taxii-date-added-last", "timestamp"}])
+      assert {:ok, %Envelope{date_added_last: nil}} = Deniro.get_objects(client(), "c")
+    end
+  end
+
+  describe "invalid resources" do
+    for {body, resource, call} <- [
+          {[], "discovery", quote(do: Deniro.discover())},
+          {%{}, "api-root", quote(do: Deniro.get_api_root())},
+          {%{}, "status", quote(do: Deniro.get_status("1"))},
+          {[], "collections", quote(do: Deniro.list_collections())},
+          {%{collections: %{}}, "list", quote(do: Deniro.list_collections())},
+          {%{collections: [%{}]}, "collection", quote(do: Deniro.list_collections())},
+          {%{id: "1", title: "T", can_read: "yes", can_write: true}, "collection",
+           quote(do: Deniro.get_collection("1"))},
+          {[], "envelope", quote(do: Deniro.get_objects("1"))},
+          {%{objects: "none"}, "envelope", quote(do: Deniro.get_objects("1"))},
+          {[], "manifest", quote(do: Deniro.get_manifest("1"))},
+          {%{objects: [%{}]}, "manifest-record", quote(do: Deniro.get_manifest("1"))},
+          {%{objects: [%{id: "1", version: "1", date_added: "now"}]}, "timestamp",
+           quote(do: Deniro.get_manifest("1"))},
+          {[], "versions", quote(do: Deniro.get_object_versions("1", "2"))}
+        ] do
+      test "#{inspect(body)} is not a valid #{resource}" do
+        stub_body(unquote(Macro.escape(body)))
+        assert {:error, error} = client() |> unquote(call)
+        assert %Error{reason: :invalid_response, cause: {:expected, unquote(resource)}} = error
+        assert Exception.message(error) == "the response is not a valid #{unquote(resource)}"
+      end
+    end
+
+    test "status details" do
+      body = "4.3-status" |> example() |> JSON.decode!() |> Map.put("failures", [%{}])
+      stub_body(body)
+
+      assert {:error, %Error{cause: {:expected, "status-details"}}} =
+               Deniro.get_status(client(), "1")
+    end
+  end
+
+  describe "decoder" do
+    setup do
+      stub_body(%{objects: [%{type: "malware", id: "a"}, %{type: "indicator", id: "b"}, "junk"]})
+    end
+
+    test "objects are untouched without one, except what is not an object" do
+      assert {:ok, %Envelope{objects: objects, errors: errors}} =
+               Deniro.get_objects(client(), "c")
+
+      assert objects == [
+               %{"type" => "malware", "id" => "a"},
+               %{"type" => "indicator", "id" => "b"}
+             ]
+
+      assert errors == [{2, "junk", :not_an_object}]
+    end
+
+    test "a module on the client, with an error for each object it rejects" do
+      client = client(decoder: UpcaseDecoder)
+      assert {:ok, %Envelope{objects: ["B"], errors: errors}} = Deniro.get_objects(client, "c")
+
+      assert errors == [
+               {0, %{"type" => "malware", "id" => "a"}, :not_an_indicator},
+               {2, "junk", :not_an_object}
+             ]
+
+      assert {:ok, %Envelope{objects: ["B"]}} = Deniro.get_object(client, "c", "o")
+      assert [%Envelope{objects: ["B"]}] = client |> Deniro.stream_objects("c") |> Enum.to_list()
+    end
+
+    test "a function for one call, or nil to turn it off" do
+      client = client(decoder: UpcaseDecoder)
+      ids = fn object -> {:ok, object["id"]} end
+
+      assert {:ok, %Envelope{objects: ["a", "b"]}} =
+               Deniro.get_objects(client, "c", decoder: ids)
+
+      assert {:ok, %Envelope{objects: [%{}, %{}]}} =
+               Deniro.get_objects(client, "c", decoder: nil)
+    end
+  end
+
+  describe "requests" do
+    test "every endpoint has its path, ending in a slash (section 3.1)" do
+      capture()
+      client = client()
+
+      for {call, path} <- [
+            {&Deniro.get_api_root/1, "/api1/"},
+            {&Deniro.get_status(&1, "s"), "/api1/status/s/"},
+            {&Deniro.list_collections/1, "/api1/collections/"},
+            {&Deniro.get_collection(&1, "c"), "/api1/collections/c/"},
+            {&Deniro.get_manifest(&1, "c"), "/api1/collections/c/manifest/"},
+            {&Deniro.get_objects(&1, "c"), "/api1/collections/c/objects/"},
+            {&Deniro.get_object(&1, "c", "o"), "/api1/collections/c/objects/o/"},
+            {&Deniro.get_object_versions(&1, "c", "o"), "/api1/collections/c/objects/o/versions/"}
+          ] do
+        call.(client)
+        assert_received {:request, conn}
+        assert {conn.method, conn.request_path, conn.query_string} == {"GET", path, ""}
+        assert Plug.Conn.get_req_header(conn, "accept") == ["application/taxii+json;version=2.1"]
+        assert ["deniro/" <> _] = Plug.Conn.get_req_header(conn, "user-agent")
+      end
+    end
+
+    test "identifiers are escaped" do
+      capture()
+      Deniro.get_collection(client(), "a/../b?c")
+      assert_received {:request, %{request_path: "/api1/collections/a%2F..%2Fb%3Fc/"}}
+    end
+
+    test "the API root can be relative or a full URL, with or without a final slash" do
+      capture()
+
+      for {api_root, host} <- [
+            {"/api/v21", "example.com"},
+            {"/api/v21/", "example.com"},
+            {"https://other.example.net/api/v21", "other.example.net"}
+          ] do
+        Deniro.list_collections(client(api_root: api_root))
+        assert_received {:request, %{host: ^host, request_path: "/api/v21/collections/"}}
+      end
+    end
+
+    test "an API root is needed" do
+      assert_raise ArgumentError, ~r/no :api_root/, fn ->
+        Deniro.list_collections(client(api_root: nil))
+      end
+    end
+
+    test "the API root cannot be plain HTTP" do
+      capture()
+      client = client(api_root: "http://example.com/api1/", auth: {:bearer, "s3cr3t"})
+      assert_raise ArgumentError, ~r/needs HTTPS/, fn -> Deniro.list_collections(client) end
+      refute_received {:request, _conn}
+    end
+
+    test "filters become query parameters (section 3.4)" do
+      capture()
+
+      options = [
+        added_after: DateTime.new!(~D[2026-01-02], ~T[03:04:05]),
+        limit: 10,
+        next: "abc",
+        match: [
+          id: "indicator--1",
+          type: ["indicator", "malware"],
+          version: [:first, ~U[2018-03-02 01:01:01Z], "2018-03-02T01:01:01.123Z", :last],
+          spec_version: ["2.0", "2.1"]
+        ]
+      ]
+
+      for get <- [&Deniro.get_objects/3, &Deniro.get_manifest/3] do
+        get.(client(), "c", options)
+        assert_received {:request, conn}
+
+        assert query(conn) == %{
+                 "added_after" => "2026-01-02T03:04:05.000000Z",
+                 "limit" => "10",
+                 "next" => "abc",
+                 "match[id]" => "indicator--1",
+                 "match[type]" => "indicator,malware",
+                 "match[version]" =>
+                   "first,2018-03-02T01:01:01.000Z,2018-03-02T01:01:01.123Z,last",
+                 "match[spec_version]" => "2.0,2.1"
+               }
+      end
+    end
+
+    test "filters of one object and its versions" do
+      capture()
+      Deniro.get_object(client(), "c", "o", match: [version: :all, spec_version: "2.1"])
+      assert_received {:request, conn}
+      assert query(conn) == %{"match[version]" => "all", "match[spec_version]" => "2.1"}
+
+      Deniro.get_object_versions(client(), "c", "o", limit: 1, match: [spec_version: "2.1"])
+      assert_received {:request, conn}
+      assert query(conn) == %{"limit" => "1", "match[spec_version]" => "2.1"}
+    end
+
+    test "added_after can be a string, in any time zone, and nil filters are left out" do
+      capture()
+
+      Deniro.get_objects(client(), "c",
+        added_after: "2026-01-02T03:04:05.5+02:00",
+        limit: nil,
+        match: [type: nil]
+      )
+
+      assert_received {:request, conn}
+      assert query(conn) == %{"added_after" => "2026-01-02T01:04:05.500000Z"}
+    end
+
+    test "options that are not valid raise" do
+      for options <- [
+            [added_after: "yesterday"],
+            [added_after: 1],
+            [limit: 0],
+            [limit: "10"],
+            [foo: 1],
+            [match: [name: "x"]]
+          ] do
+        assert_raise ArgumentError, fn -> Deniro.get_objects(client(), "c", options) end
+      end
+
+      assert_raise ArgumentError, fn ->
+        Deniro.get_object(client(), "c", "o", match: [type: "indicator"])
+      end
+
+      assert_raise ArgumentError, fn ->
+        Deniro.get_object_versions(client(), "c", "o", match: [version: :all])
+      end
+    end
+  end
+end

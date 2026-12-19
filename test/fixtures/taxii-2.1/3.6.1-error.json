@@ -1,0 +1,9 @@
+{
+  "title": "Error condition XYZ",
+  "description": "This error is caused when the application tries to access data...",
+  "error_id": "1234",
+  "error_code": "581234",
+  "http_status": "409",
+  "external_details": "http://example.com/ticketnumber1/errorid-1234",
+  "details": {"somekey1": "somevalue", "somekey2": "some other value"}
+}

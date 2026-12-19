@@ -1,0 +1,11 @@
+services:
+  medallion:
+    build: .
+    ports:
+      # Not 5000, which macOS uses for AirPlay.
+      - "5005:5000"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "5000"]
+      interval: 2s
+      timeout: 2s
+      retries: 30

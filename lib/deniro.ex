@@ -1,0 +1,260 @@
+defmodule Deniro do
+  @moduledoc """
+  Reads threat intelligence from [TAXII 2.1](https://docs.oasis-open.org/cti/taxii/v2.1/taxii-v2.1.html) servers.
+
+  Build a `Deniro.Client` and pass it to these functions:
+
+      iex> client = Deniro.Client.new(url: "https://example.com", req_options: [plug: {Req.Test, Deniro}])
+      iex> {:ok, discovery} = Deniro.discover(client)
+      iex> discovery.default
+      "https://example.com/api2/"
+      iex> client = %{client | api_root: discovery.default}
+      iex> {:ok, [collection | _]} = Deniro.list_collections(client)
+      iex> collection.title
+      "High Value Indicator Collection"
+      iex> {:ok, envelope} = Deniro.get_objects(client, collection.id, limit: 10)
+      iex> Enum.map(envelope.objects, & &1["type"])
+      ["indicator"]
+
+  The `:req_options` in these examples replace the network with the responses of
+  the specification. Leave them out to talk to a real server.
+
+  Functions return `{:ok, result}` or `{:error, error}` with a `Deniro.Error`. Those with a `!`
+  return the result or raise the error. Options that are not valid raise
+  `ArgumentError`.
+
+  ## Filters
+
+  Functions that return pages take these options. Those with a `nil` value are ignored.
+
+    * `:added_after` - only objects added to the collection after this `DateTime` or RFC 3339 string
+    * `:limit` - the most objects to return in a page
+    * `:next` - the `next` of the previous page. The other filters have to stay the same
+    * `:match` - a keyword list of fields to match. Each takes one value or a list of alternatives:
+      * `:id` - object identifiers
+      * `:type` - object types
+      * `:version` - `:first`, `:last`, `:all`, or a `DateTime` or string that
+        matches `modified` exactly. Servers return only the last version by default
+      * `:spec_version` - STIX versions, such as `"2.1"`
+
+  For example: `limit: 100, match: [type: ["indicator", "malware"], version: :all]`.
+
+  ## Following a feed
+
+  `stream_objects/3` fetches the pages of a collection as they are needed. Store
+  the `date_added_last` of each page once it is processed, and pass it as
+  `:added_after` the next time:
+
+      client
+      |> Deniro.stream_objects(collection_id, added_after: load_cursor())
+      |> Enum.each(fn envelope ->
+        store(envelope.objects)
+        if envelope.date_added_last, do: save_cursor(envelope.date_added_last)
+      end)
+
+  ## Telemetry
+
+  Every request is a `:telemetry.span/3`, including its retries:
+
+    * `[:deniro, :request, :start]` - metadata: `path`
+    * `[:deniro, :request, :stop]` - measurements: `duration`; metadata: `path` and
+      `status`, which is `nil` if there was no response
+    * `[:deniro, :request, :exception]` - when a request raises, such as in a custom
+      `Req` step. Measurements: `duration`; metadata: `path`, `kind`, `reason` and `stacktrace`
+  """
+
+  alias Deniro.{
+    ApiRoot,
+    Client,
+    Collection,
+    Discovery,
+    Envelope,
+    Error,
+    Manifest,
+    Status,
+    V21,
+    Versions
+  }
+
+  @type result(resource) :: {:ok, resource} | {:error, Error.t()}
+
+  @doc """
+  Gets information about the server and its API roots (section 4.1).
+
+  This is the only function that does not need the client to have an `:api_root`.
+  """
+  @spec discover(Client.t()) :: result(Discovery.t())
+  defdelegate discover(client), to: V21
+
+  @doc "Like `discover/1`, but raises `Deniro.Error`."
+  @spec discover!(Client.t()) :: Discovery.t()
+  def discover!(client), do: client |> discover() |> Error.unwrap!()
+
+  @doc """
+  Gets information about the API root (section 4.2).
+
+      iex> client = Deniro.Client.new(url: "https://example.com", api_root: "/api1/", req_options: [plug: {Req.Test, Deniro}])
+      iex> {:ok, api_root} = Deniro.get_api_root(client)
+      iex> {api_root.title, api_root.versions}
+      {"Malware Research Group", ["application/taxii+json;version=2.1"]}
+  """
+  @spec get_api_root(Client.t()) :: result(ApiRoot.t())
+  defdelegate get_api_root(client), to: V21
+
+  @doc "Like `get_api_root/1`, but raises `Deniro.Error`."
+  @spec get_api_root!(Client.t()) :: ApiRoot.t()
+  def get_api_root!(client), do: client |> get_api_root() |> Error.unwrap!()
+
+  @doc """
+  Gets the progress of a request to add objects (section 4.3).
+
+      iex> client = Deniro.Client.new(url: "https://example.com", api_root: "/api1/", req_options: [plug: {Req.Test, Deniro}])
+      iex> {:ok, status} = Deniro.get_status(client, "2d086da7-4bdc-4f91-900e-d77486753710")
+      iex> {status.status, status.pending_count}
+      {"pending", 2}
+  """
+  @spec get_status(Client.t(), status_id :: String.t()) :: result(Status.t())
+  defdelegate get_status(client, status_id), to: V21
+
+  @doc "Like `get_status/2`, but raises `Deniro.Error`."
+  @spec get_status!(Client.t(), status_id :: String.t()) :: Status.t()
+  def get_status!(client, status_id), do: client |> get_status(status_id) |> Error.unwrap!()
+
+  @doc "Lists the collections of the API root (section 5.1)."
+  @spec list_collections(Client.t()) :: result([Collection.t()])
+  defdelegate list_collections(client), to: V21
+
+  @doc "Like `list_collections/1`, but raises `Deniro.Error`."
+  @spec list_collections!(Client.t()) :: [Collection.t()]
+  def list_collections!(client), do: client |> list_collections() |> Error.unwrap!()
+
+  @doc """
+  Gets a collection by its id or alias (section 5.2).
+
+      iex> client = Deniro.Client.new(url: "https://example.com", api_root: "/api1/", req_options: [plug: {Req.Test, Deniro}])
+      iex> {:ok, collection} = Deniro.get_collection(client, "91a7b528-80eb-42ed-a74d-c6fbd5a26116")
+      iex> {collection.can_read, collection.can_write}
+      {true, false}
+  """
+  @spec get_collection(Client.t(), collection_id :: String.t()) :: result(Collection.t())
+  defdelegate get_collection(client, collection_id), to: V21
+
+  @doc "Like `get_collection/2`, but raises `Deniro.Error`."
+  @spec get_collection!(Client.t(), collection_id :: String.t()) :: Collection.t()
+  def get_collection!(client, collection_id),
+    do: client |> get_collection(collection_id) |> Error.unwrap!()
+
+  @doc """
+  Gets one page of the objects of a collection, oldest first (section 5.4).
+
+  Takes the [filters](#module-filters), and `:decoder` to replace that of the client.
+
+      iex> client = Deniro.Client.new(url: "https://example.com", api_root: "/api1/", req_options: [plug: {Req.Test, Deniro}])
+      iex> types = fn object -> {:ok, object["type"]} end
+      iex> {:ok, envelope} = Deniro.get_objects(client, "91a7b528-80eb-42ed-a74d-c6fbd5a26116", decoder: types)
+      iex> envelope.objects
+      ["indicator"]
+  """
+  @spec get_objects(Client.t(), collection_id :: String.t(), keyword()) :: result(Envelope.t())
+  defdelegate get_objects(client, collection_id, options \\ []), to: V21
+
+  @doc "Like `get_objects/3`, but raises `Deniro.Error`."
+  @spec get_objects!(Client.t(), collection_id :: String.t(), keyword()) :: Envelope.t()
+  def get_objects!(client, collection_id, options \\ []),
+    do: client |> get_objects(collection_id, options) |> Error.unwrap!()
+
+  @doc """
+  Gets an object by its id (section 5.6).
+
+  The result is an envelope, because `match: [version: :all]` can return many
+  versions. Takes the options of `get_objects/3`, but only matches `:version`
+  and `:spec_version`.
+  """
+  @spec get_object(Client.t(), collection_id :: String.t(), object_id :: String.t(), keyword()) ::
+          result(Envelope.t())
+  defdelegate get_object(client, collection_id, object_id, options \\ []), to: V21
+
+  @doc "Like `get_object/4`, but raises `Deniro.Error`."
+  @spec get_object!(Client.t(), collection_id :: String.t(), object_id :: String.t(), keyword()) ::
+          Envelope.t()
+  def get_object!(client, collection_id, object_id, options \\ []),
+    do: client |> get_object(collection_id, object_id, options) |> Error.unwrap!()
+
+  @doc """
+  Gets the versions of an object (section 5.8).
+
+  Takes the [filters](#module-filters), but only matches `:spec_version`.
+
+      iex> client = Deniro.Client.new(url: "https://example.com", api_root: "/api1/", req_options: [plug: {Req.Test, Deniro}])
+      iex> id = "indicator--252c7c11-daf2-42bd-843b-be65edca9f61"
+      iex> {:ok, page} = Deniro.get_object_versions(client, "91a7b528-80eb-42ed-a74d-c6fbd5a26116", id)
+      iex> page.versions
+      ["2016-11-03T12:30:59.000Z", "2016-11-03T12:31:00.000Z"]
+  """
+  @spec get_object_versions(
+          Client.t(),
+          collection_id :: String.t(),
+          object_id :: String.t(),
+          keyword()
+        ) :: result(Versions.t())
+  defdelegate get_object_versions(client, collection_id, object_id, options \\ []), to: V21
+
+  @doc "Like `get_object_versions/4`, but raises `Deniro.Error`."
+  @spec get_object_versions!(
+          Client.t(),
+          collection_id :: String.t(),
+          object_id :: String.t(),
+          keyword()
+        ) :: Versions.t()
+  def get_object_versions!(client, collection_id, object_id, options \\ []),
+    do: client |> get_object_versions(collection_id, object_id, options) |> Error.unwrap!()
+
+  @doc """
+  Gets one page of metadata about the objects of a collection (section 5.3).
+
+  Takes the [filters](#module-filters), which apply to the objects.
+
+      iex> client = Deniro.Client.new(url: "https://example.com", api_root: "/api1/", req_options: [plug: {Req.Test, Deniro}])
+      iex> {:ok, manifest} = Deniro.get_manifest(client, "91a7b528-80eb-42ed-a74d-c6fbd5a26116")
+      iex> hd(manifest.objects).id
+      "indicator--29aba82c-5393-42a8-9edb-6a2cb1df070b"
+  """
+  @spec get_manifest(Client.t(), collection_id :: String.t(), keyword()) :: result(Manifest.t())
+  defdelegate get_manifest(client, collection_id, options \\ []), to: V21
+
+  @doc "Like `get_manifest/3`, but raises `Deniro.Error`."
+  @spec get_manifest!(Client.t(), collection_id :: String.t(), keyword()) :: Manifest.t()
+  def get_manifest!(client, collection_id, options \\ []),
+    do: client |> get_manifest(collection_id, options) |> Error.unwrap!()
+
+  @doc """
+  Streams the pages of a collection, oldest first, as `Deniro.Envelope` structs.
+
+  Takes the options of `get_objects/3`. Pages are fetched when they are needed,
+  so `Stream.take/2` stops the requests. For a stream of objects, use
+  `Stream.flat_map(& &1.objects)`.
+
+  **Raises `Deniro.Error`** while it is consumed if a request fails. The pages before
+  that one were already emitted.
+
+  If a server has more pages but sends no `next`, the stream continues with
+  `:added_after` set to the `date_added_last` of the page, as section 3.5 describes. Objects
+  that were added at that same instant but did not fit in the page are then
+  skipped, which a larger `:limit` makes less likely. If there is no such
+  date either the error is `:missing_cursor`, and if the server repeats a page it is
+  `:pagination_loop`.
+  """
+  @spec stream_objects(Client.t(), collection_id :: String.t(), keyword()) ::
+          Enumerable.t(Envelope.t())
+  defdelegate stream_objects(client, collection_id, options \\ []), to: V21
+
+  @doc """
+  Streams the pages of a manifest, as `Deniro.Manifest` structs.
+
+  Takes the options of `get_manifest/3`. **Raises `Deniro.Error`** while it is consumed if a
+  request fails, and follows pages as `stream_objects/3` does.
+  """
+  @spec stream_manifest(Client.t(), collection_id :: String.t(), keyword()) ::
+          Enumerable.t(Manifest.t())
+  defdelegate stream_manifest(client, collection_id, options \\ []), to: V21
+end

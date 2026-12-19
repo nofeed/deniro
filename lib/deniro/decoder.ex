@@ -1,0 +1,41 @@
+defmodule Deniro.Decoder do
+  @moduledoc """
+  Turns the objects of an envelope into something else, such as structs.
+
+  Without a decoder, objects are the plain maps that `JSON.decode/1` returns. The
+  `:decoder` option, of `Deniro.Client.new/1` or of a single call, takes a
+  one-argument function or a module with this behaviour:
+
+      defmodule MyApp.IndicatorDecoder do
+        @behaviour Deniro.Decoder
+
+        @impl true
+        def decode(%{"type" => "indicator", "pattern" => pattern}), do: {:ok, pattern}
+        def decode(_object), do: {:error, :not_an_indicator}
+      end
+
+  An object that the decoder rejects does not fail its page. It is listed in the
+  `errors` of the `Deniro.Envelope`. Exceptions are not rescued.
+  """
+
+  @type t :: module() | (map() -> {:ok, term()} | {:error, term()})
+
+  @callback decode(object :: map()) :: {:ok, term()} | {:error, term()}
+
+  # Decodes a list of objects into those that could be decoded and the errors.
+  @doc false
+  @spec decode_all([term()], t() | nil) :: {[term()], [Deniro.Envelope.error()]}
+  def decode_all(objects, decoder) do
+    results =
+      for {object, index} <- Enum.with_index(objects) do
+        with {:error, reason} <- decode(object, decoder), do: {:error, {index, object, reason}}
+      end
+
+    {for({:ok, decoded} <- results, do: decoded), for({:error, error} <- results, do: error)}
+  end
+
+  defp decode(object, _decoder) when not is_map(object), do: {:error, :not_an_object}
+  defp decode(object, nil), do: {:ok, object}
+  defp decode(object, decoder) when is_function(decoder, 1), do: decoder.(object)
+  defp decode(object, decoder) when is_atom(decoder), do: decoder.decode(object)
+end
