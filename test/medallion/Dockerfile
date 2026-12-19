@@ -11,4 +11,4 @@ COPY bundles bundles
 RUN python seed.py bundles .
 
 EXPOSE 5000
-CMD ["medallion", "--host", "0.0.0.0", "config.json"]
+CMD ["medallion", "--host", "0.0.0.0", "--no-conf-dir", "config.json"]
