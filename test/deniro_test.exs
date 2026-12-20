@@ -174,6 +174,20 @@ defmodule DeniroTest do
       assert custom == %{"x_acmeinc_scoring" => %{"impact" => "high"}}
     end
 
+    test "properties named like fields that this library adds are custom too" do
+      custom = %{"errors" => 1, "date_added_first" => 2, "date_added_last" => 3}
+      stub_body(custom)
+
+      for {:ok, page} <- [
+            Deniro.get_objects(client(), "c"),
+            Deniro.get_manifest(client(), "c"),
+            Deniro.get_object_versions(client(), "c", "o")
+          ] do
+        assert page.custom == custom
+        assert page.date_added_last == nil
+      end
+    end
+
     test "dates of the page come from the headers (section 3.2)" do
       headers = [
         {"x-taxii-date-added-first", "2016-11-03T12:30:59.000001Z"},
@@ -231,11 +245,19 @@ defmodule DeniroTest do
         &Deniro.get_object_versions(&1, "1", "2")
       ]
 
-      for {body, calls} <- [{%{more: "true"}, calls}, {%{next: %{}}, Enum.take(calls, 2)}],
+      for {body, calls} <- [
+            {%{more: "true"}, calls},
+            {%{more: true, next: %{}}, Enum.take(calls, 2)}
+          ],
           call <- calls do
         stub_body(body)
         assert {:error, %Error{cause: {:expected, "page"}}} = call.(client())
       end
+    end
+
+    test "the next of the last page is not needed, so its type does not matter" do
+      stub_body(%{next: 5})
+      assert {:ok, %Envelope{more: false}} = Deniro.get_objects(client(), "c")
     end
 
     test "a required property that is null is missing" do
@@ -347,6 +369,22 @@ defmodule DeniroTest do
       capture()
       Deniro.get_collection(client(), "a/../b?c")
       assert_received {:request, %{request_path: "/api1/collections/a%2F..%2Fb%3Fc/"}}
+    end
+
+    test "identifiers that would change the path raise" do
+      capture()
+
+      for id <- ["", ".", ".."] do
+        assert_raise ArgumentError, ~r/identifier/, fn -> Deniro.get_collection(client(), id) end
+        assert_raise ArgumentError, fn -> Deniro.get_object(client(), "c", id) end
+      end
+
+      refute_received {:request, _conn}
+    end
+
+    test "the API root needs a host if it is a full URL" do
+      client = client(api_root: "https:///api1/")
+      assert_raise ArgumentError, ~r/host/, fn -> Deniro.list_collections(client) end
     end
 
     test "the API root can be relative or a full URL, with or without a final slash" do

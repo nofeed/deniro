@@ -27,7 +27,6 @@ defmodule Deniro.Client do
 
   alias Deniro.{Decoder, Options, Retry}
 
-  @derive {Inspect, only: [:url, :api_root]}
   @enforce_keys [:url, :request]
   defstruct [:url, :api_root, :decoder, :request]
 
@@ -110,19 +109,23 @@ defmodule Deniro.Client do
   end
 
   def endpoint_url(%__MODULE__{url: url, api_root: api_root}, segments) do
-    path =
-      Enum.map_join(segments, &"#{URI.encode(&1, fn char -> URI.char_unreserved?(char) end)}/")
-
+    path = Enum.map_join(segments, &"#{encode_segment!(&1)}/")
     url |> URI.merge(api_root) |> check_secure!() |> URI.append_path("/" <> path)
   end
 
+  # Escaping does not help here: servers read an escaped ".." as "..".
+  defp encode_segment!(segment) when segment in ["", ".", ".."],
+    do: raise(ArgumentError, "#{inspect(segment)} is not an identifier")
+
+  defp encode_segment!(segment), do: URI.encode(segment, &URI.char_unreserved?/1)
+
   defp validate_url!(url) when is_binary(url) do
     case URI.new(url) do
-      {:ok, %URI{host: host} = uri} when host not in [nil, ""] ->
+      {:ok, uri} ->
         check_secure!(uri)
         url
 
-      _ ->
+      {:error, _part} ->
         raise ArgumentError, "expected :url to be an HTTPS URL"
     end
   end
@@ -131,6 +134,9 @@ defmodule Deniro.Client do
 
   defp check_secure!(%URI{userinfo: info}) when info != nil,
     do: raise(ArgumentError, "URLs cannot have credentials, pass them as :auth")
+
+  defp check_secure!(%URI{host: host}) when host in [nil, ""],
+    do: raise(ArgumentError, "expected a URL with a host, such as https://example.com")
 
   defp check_secure!(%URI{scheme: "https"} = uri), do: uri
 
@@ -177,4 +183,21 @@ defmodule Deniro.Client do
   # The value may hold a secret, so it is not shown.
   defp authenticate(_request, _auth),
     do: raise(ArgumentError, "invalid :auth, see t:Deniro.Client.auth/0")
+
+  defimpl Inspect do
+    import Inspect.Algebra
+
+    # Shows no credentials, not even those put in a URL by mistake.
+    def inspect(%{url: url, api_root: api_root}, opts) do
+      concat([
+        "#Deniro.Client<url: ",
+        to_doc(redact(url), opts),
+        ", api_root: ",
+        to_doc(redact(api_root), opts),
+        ", ...>"
+      ])
+    end
+
+    defp redact(url), do: if(to_string(url) =~ "@", do: "[redacted]", else: url)
+  end
 end

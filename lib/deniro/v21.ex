@@ -143,7 +143,7 @@ defmodule Deniro.V21 do
   # A wrong type would end a stream early, or break its next request.
   defp check_paging(%{more: more}) when not is_boolean(more), do: Resource.invalid("page")
 
-  defp check_paging(%{next: next}) when not is_binary(next) and next != nil,
+  defp check_paging(%{more: true, next: next}) when not is_binary(next) and next != nil,
     do: Resource.invalid("page")
 
   defp check_paging(_page), do: :ok

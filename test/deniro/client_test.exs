@@ -97,6 +97,17 @@ defmodule Deniro.ClientTest do
       end
     end
 
+    test "never shows credentials in an API root, even malformed ones" do
+      for api_root <- ["https://user:#{@secret}@example.com/", "https://user:/#{@secret}@x/"] do
+        client = %{Server.client() | api_root: api_root}
+        refute inspect(client) =~ @secret
+        assert inspect(client) =~ ~s(url: "https://example.com", api_root: "[redacted]")
+      end
+
+      refute inspect(Server.client(url: "https://user:/#{@secret}@x/")) =~ @secret
+      assert inspect(Server.client(api_root: nil)) =~ "api_root: nil"
+    end
+
     test "accepts plain HTTP on this computer only" do
       for host <- ["localhost:5005", "127.0.0.1", "[::1]:5005"] do
         assert %Client{} = Client.new(url: "http://#{host}", api_root: "/api1/")
@@ -109,6 +120,7 @@ defmodule Deniro.ClientTest do
             [url: "https://user:#{@secret}@example.com"],
             [url: "ftp://example.com/#{@secret}"],
             [url: "https://"],
+            [url: "https://exa mple.com/#{@secret}"],
             [url: "http://example.com/#{@secret}"],
             [url: "http://localhost.example.com"],
             [url: "example.com"],
