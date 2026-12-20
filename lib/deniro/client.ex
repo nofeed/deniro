@@ -27,7 +27,6 @@ defmodule Deniro.Client do
 
   alias Deniro.{Decoder, Options, Retry}
 
-  @derive {Inspect, only: [:url, :api_root]}
   @enforce_keys [:url, :request]
   defstruct [:url, :api_root, :decoder, :request]
 
@@ -36,8 +35,7 @@ defmodule Deniro.Client do
 
     * `{:basic, user, password}` - HTTP Basic, the scheme the specification requires
     * `{:bearer, token}` - a bearer token
-    * `{:header, name, value}` - an API key in a custom header. Redirects are not
-      followed, because the key would go along to other hosts
+    * `{:header, name, value}` - an API key in a custom header
     * `{:mtls, options}` - a client certificate, as `t::ssl.tls_client_option/0` options
       such as `:certfile` and `:keyfile`
   """
@@ -68,7 +66,8 @@ defmodule Deniro.Client do
     * `:max_retry_after` - the longest `Retry-After` to wait for, in milliseconds.
       A response that asks for more is an error, with the wait in `retry_after`.
       Defaults to 60 seconds
-    * `:req_options` - options for `Req.new/1`
+    * `:req_options` - options for `Req.new/1`, except `:redirect`. Redirects are never
+      followed: they are errors, with their `status`
 
   `Req` retries requests that fail in a way that may be temporary, 3 times by default. To
   change that, pass its `:max_retries`, `:retry_delay` or `:retry` in `:req_options`.
@@ -110,24 +109,34 @@ defmodule Deniro.Client do
   end
 
   def endpoint_url(%__MODULE__{url: url, api_root: api_root}, segments) do
-    path =
-      Enum.map_join(segments, &"#{URI.encode(&1, fn char -> URI.char_unreserved?(char) end)}/")
-
+    path = Enum.map_join(segments, &"#{encode_segment!(&1)}/")
     url |> URI.merge(api_root) |> check_secure!() |> URI.append_path("/" <> path)
   end
 
+  # Escaping does not help here: servers read an escaped ".." as "..".
+  defp encode_segment!(segment) when segment in ["", ".", ".."],
+    do: raise(ArgumentError, "#{inspect(segment)} is not an identifier")
+
+  defp encode_segment!(segment), do: URI.encode(segment, &URI.char_unreserved?/1)
+
   defp validate_url!(url) when is_binary(url) do
     case URI.new(url) do
-      {:ok, %URI{host: host, userinfo: nil} = uri} when host not in [nil, ""] ->
+      {:ok, uri} ->
         check_secure!(uri)
         url
 
-      _ ->
-        raise ArgumentError, "expected :url to be an HTTPS URL without credentials"
+      {:error, _part} ->
+        raise ArgumentError, "expected :url to be an HTTPS URL"
     end
   end
 
   defp validate_url!(_url), do: raise(ArgumentError, "expected :url to be a string")
+
+  defp check_secure!(%URI{userinfo: info}) when info != nil,
+    do: raise(ArgumentError, "URLs cannot have credentials, pass them as :auth")
+
+  defp check_secure!(%URI{host: host}) when host in [nil, ""],
+    do: raise(ArgumentError, "expected a URL with a host, such as https://example.com")
 
   defp check_secure!(%URI{scheme: "https"} = uri), do: uri
 
@@ -160,7 +169,7 @@ defmodule Deniro.Client do
     do: Req.merge(request, auth: {:bearer, token})
 
   defp authenticate(request, {:header, name, value}) when is_binary(name) and is_binary(value),
-    do: Req.merge(request, headers: [{name, value}], redirect: false)
+    do: Req.merge(request, headers: [{name, value}])
 
   defp authenticate(request, {:mtls, options}) when is_list(options) do
     connect_options =
@@ -174,4 +183,21 @@ defmodule Deniro.Client do
   # The value may hold a secret, so it is not shown.
   defp authenticate(_request, _auth),
     do: raise(ArgumentError, "invalid :auth, see t:Deniro.Client.auth/0")
+
+  defimpl Inspect do
+    import Inspect.Algebra
+
+    # Shows no credentials, not even those put in a URL by mistake.
+    def inspect(%{url: url, api_root: api_root}, opts) do
+      concat([
+        "#Deniro.Client<url: ",
+        to_doc(redact(url), opts),
+        ", api_root: ",
+        to_doc(redact(api_root), opts),
+        ", ...>"
+      ])
+    end
+
+    defp redact(url), do: if(to_string(url) =~ "@", do: "[redacted]", else: url)
+  end
 end

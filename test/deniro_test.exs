@@ -162,6 +162,9 @@ defmodule DeniroTest do
       assert Deniro.get_objects(client(), "c") == {:ok, %Envelope{}}
       assert Deniro.get_manifest(client(), "c") == {:ok, %Manifest{}}
       assert Deniro.get_object_versions(client(), "c", "o") == {:ok, %Versions{}}
+
+      stub_body(%{objects: nil})
+      assert Deniro.get_objects(client(), "c") == {:ok, %Envelope{}}
     end
 
     test "unknown properties are kept in custom (section 7.1)" do
@@ -169,6 +172,20 @@ defmodule DeniroTest do
 
       assert {:ok, %Discovery{description: nil, custom: custom}} = Deniro.discover(client())
       assert custom == %{"x_acmeinc_scoring" => %{"impact" => "high"}}
+    end
+
+    test "properties named like fields that this library adds are custom too" do
+      custom = %{"errors" => 1, "date_added_first" => 2, "date_added_last" => 3}
+      stub_body(custom)
+
+      for {:ok, page} <- [
+            Deniro.get_objects(client(), "c"),
+            Deniro.get_manifest(client(), "c"),
+            Deniro.get_object_versions(client(), "c", "o")
+          ] do
+        assert page.custom == custom
+        assert page.date_added_last == nil
+      end
     end
 
     test "dates of the page come from the headers (section 3.2)" do
@@ -221,6 +238,53 @@ defmodule DeniroTest do
       end
     end
 
+    test "pages whose more or next has the wrong type" do
+      calls = [
+        &Deniro.get_objects(&1, "1"),
+        &Deniro.get_manifest(&1, "1"),
+        &Deniro.get_object_versions(&1, "1", "2")
+      ]
+
+      for {body, calls} <- [
+            {%{more: "true"}, calls},
+            {%{more: true, next: %{}}, Enum.take(calls, 2)}
+          ],
+          call <- calls do
+        stub_body(body)
+        assert {:error, %Error{cause: {:expected, "page"}}} = call.(client())
+      end
+    end
+
+    test "the next of the last page is not needed, so its type does not matter" do
+      stub_body(%{next: 5})
+      assert {:ok, %Envelope{more: false}} = Deniro.get_objects(client(), "c")
+    end
+
+    test "a required property that is null is missing" do
+      status = "4.3-status" |> example() |> JSON.decode!()
+      collection = %{"id" => "1", "title" => "T", "can_read" => true, "can_write" => true}
+      api_root = %{"title" => "T", "versions" => [], "max_content_length" => 1}
+      record = %{"id" => "1", "version" => "1", "date_added" => "2026-01-01T00:00:00Z"}
+      counts = ~w(total_count success_count failure_count pending_count)
+
+      for {valid, required, wrap, call} <- [
+            {%{"title" => "T"}, ~w(title), & &1, &Deniro.discover/1},
+            {api_root, Map.keys(api_root), & &1, &Deniro.get_api_root/1},
+            {collection, Map.keys(collection), & &1, &Deniro.get_collection(&1, "1")},
+            {record, Map.keys(record), &%{objects: [&1]}, &Deniro.get_manifest(&1, "1")},
+            {status, ~w(id status) ++ counts, & &1, &Deniro.get_status(&1, "1")},
+            {%{"id" => "1", "version" => "1"}, ~w(id version), &Map.put(status, "failures", [&1]),
+             &Deniro.get_status(&1, "1")}
+          ],
+          name <- required do
+        stub_body(wrap.(valid))
+        assert {:ok, _} = call.(client())
+
+        stub_body(wrap.(%{valid | name => nil}))
+        assert {:error, %Error{reason: :invalid_response}} = call.(client())
+      end
+    end
+
     test "status details" do
       body = "4.3-status" |> example() |> JSON.decode!() |> Map.put("failures", [%{}])
       stub_body(body)
@@ -270,6 +334,12 @@ defmodule DeniroTest do
       assert {:ok, %Envelope{objects: [%{}, %{}]}} =
                Deniro.get_objects(client, "c", decoder: nil)
     end
+
+    test "one that breaks its contract raises, instead of losing objects" do
+      assert_raise CaseClauseError, fn ->
+        Deniro.get_objects(client(), "c", decoder: & &1["type"])
+      end
+    end
   end
 
   describe "requests" do
@@ -301,6 +371,22 @@ defmodule DeniroTest do
       assert_received {:request, %{request_path: "/api1/collections/a%2F..%2Fb%3Fc/"}}
     end
 
+    test "identifiers that would change the path raise" do
+      capture()
+
+      for id <- ["", ".", ".."] do
+        assert_raise ArgumentError, ~r/identifier/, fn -> Deniro.get_collection(client(), id) end
+        assert_raise ArgumentError, fn -> Deniro.get_object(client(), "c", id) end
+      end
+
+      refute_received {:request, _conn}
+    end
+
+    test "the API root needs a host if it is a full URL" do
+      client = client(api_root: "https:///api1/")
+      assert_raise ArgumentError, ~r/host/, fn -> Deniro.list_collections(client) end
+    end
+
     test "the API root can be relative or a full URL, with or without a final slash" do
       capture()
 
@@ -324,6 +410,14 @@ defmodule DeniroTest do
       capture()
       client = client(api_root: "http://example.com/api1/", auth: {:bearer, "s3cr3t"})
       assert_raise ArgumentError, ~r/needs HTTPS/, fn -> Deniro.list_collections(client) end
+      refute_received {:request, _conn}
+    end
+
+    test "the API root cannot have credentials, as the URL cannot" do
+      capture()
+      client = client(api_root: "https://user:s3cr3t@example.com/api1/")
+      error = assert_raise ArgumentError, fn -> Deniro.list_collections(client) end
+      refute Exception.message(error) =~ "s3cr3t"
       refute_received {:request, _conn}
     end
 

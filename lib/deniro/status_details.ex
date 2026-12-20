@@ -15,6 +15,8 @@ defmodule Deniro.StatusDetails do
 
   @doc false
   @spec from_map(term()) :: {:ok, t()} | {:error, Error.t()}
-  def from_map(%{"id" => _, "version" => _} = map), do: {:ok, Resource.build(__MODULE__, map)}
+  def from_map(%{"id" => id, "version" => version} = map) when nil not in [id, version],
+    do: {:ok, Resource.build(__MODULE__, map)}
+
   def from_map(_value), do: Resource.invalid("status-details")
 end

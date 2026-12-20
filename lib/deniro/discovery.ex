@@ -22,6 +22,8 @@ defmodule Deniro.Discovery do
 
   @doc false
   @spec from_map(term()) :: {:ok, t()} | {:error, Error.t()}
-  def from_map(%{"title" => _} = map), do: {:ok, Resource.build(__MODULE__, map)}
+  def from_map(%{"title" => title} = map) when title != nil,
+    do: {:ok, Resource.build(__MODULE__, map)}
+
   def from_map(_value), do: Resource.invalid("discovery")
 end

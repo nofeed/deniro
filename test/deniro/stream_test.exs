@@ -109,6 +109,23 @@ defmodule Deniro.StreamTest do
     assert client() |> Deniro.stream_objects("c") |> Enum.to_list() |> ids() == [1, 2, 3]
   end
 
+  test "compares pages as received, not as decoded" do
+    pages = :counters.new(1, [])
+
+    stub(fn _query ->
+      :counters.add(pages, 1, 1)
+      number = :counters.get(pages, 1)
+      {page([number], more: number < 3, next: "same"), []}
+    end)
+
+    stream = Deniro.stream_objects(client(), "c", decoder: fn _object -> {:ok, :same} end)
+    assert Enum.flat_map(stream, & &1.objects) == [:same, :same, :same]
+
+    stub(fn _query -> {page(["a"], more: true, next: "same"), []} end)
+    stream = Deniro.stream_objects(client(), "c", decoder: fn _object -> {:ok, make_ref()} end)
+    assert_raise Error, ~r/same page twice/, fn -> stream |> Stream.take(5) |> Stream.run() end
+  end
+
   test "raises when a page comes twice, after the pages before it" do
     stub(fn _ignored -> {page(["a"], more: true, next: "1"), []} end)
     assert client() |> Deniro.stream_objects("c") |> consume() == {["a"], :pagination_loop}

@@ -4,10 +4,13 @@ defmodule Deniro.Resource do
 
   alias Deniro.{Error, Timestamp}
 
+  # Fields that do not come from the JSON object.
+  @added [:custom, :errors, :date_added_first, :date_added_last]
+
   @doc "Builds a struct from a JSON object, keeping unknown properties in `custom`."
   @spec build(module(), map()) :: struct()
   def build(module, map) do
-    names = module.__struct__() |> Map.from_struct() |> Map.delete(:custom) |> Map.keys()
+    names = module.__struct__() |> Map.from_struct() |> Map.drop(@added) |> Map.keys()
     {fields, custom} = split(map, names)
     struct!(module, [{:custom, custom} | fields])
   end

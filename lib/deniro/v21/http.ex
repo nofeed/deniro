@@ -11,7 +11,8 @@ defmodule Deniro.V21.HTTP do
   def get(%Client{request: request}, %URI{path: path} = url, params \\ []) do
     request =
       request
-      |> Req.merge(url: url, params: params, decode_body: false)
+      # A redirect could lead to plain HTTP, or take credentials to another host.
+      |> Req.merge(url: url, params: params, decode_body: false, redirect: false)
       |> Req.Request.put_header("accept", MediaType.accept())
 
     :telemetry.span([:deniro, :request], %{path: path}, fn ->

@@ -65,33 +65,22 @@ defmodule Deniro.ClientTest do
     end
   end
 
-  describe "redirects" do
-    setup do
-      test = self()
+  test "redirects are not followed, whatever the credentials and options" do
+    test = self()
 
-      Req.Test.stub(Server, fn
-        %{host: "example.com"} = conn ->
-          conn
-          |> Plug.Conn.put_resp_header("location", "https://evil.example.net/")
-          |> Plug.Conn.send_resp(302, "")
+    Req.Test.stub(Server, fn conn ->
+      send(test, {:requested, conn.host})
 
-        conn ->
-          send(test, {:redirected, Map.new(conn.req_headers)})
-          Server.respond(conn, 200, %{title: "T"})
-      end)
-    end
+      conn
+      |> Plug.Conn.put_resp_header("location", "http://evil.example.net/")
+      |> Plug.Conn.send_resp(302, "")
+    end)
 
-    test "do not take an Authorization header to another host" do
-      assert {:ok, _} = Deniro.discover(Server.client(auth: {:bearer, @secret}))
-      assert_received {:redirected, headers}
-      refute inspect(headers) =~ @secret
-    end
-
-    test "are not followed with an API key" do
-      client = Server.client(auth: {:header, "x-api-key", @secret})
-
+    for auth <- [nil, {:bearer, @secret}, {:header, "x-api-key", @secret}] do
+      client = Server.client(auth: auth, req_options: [redirect: true])
       assert {:error, %Deniro.Error{reason: :http_error, status: 302}} = Deniro.discover(client)
-      refute_received {:redirected, _headers}
+      assert_received {:requested, "example.com"}
+      refute_received {:requested, _host}
     end
   end
 
@@ -108,6 +97,17 @@ defmodule Deniro.ClientTest do
       end
     end
 
+    test "never shows credentials in an API root, even malformed ones" do
+      for api_root <- ["https://user:#{@secret}@example.com/", "https://user:/#{@secret}@x/"] do
+        client = %{Server.client() | api_root: api_root}
+        refute inspect(client) =~ @secret
+        assert inspect(client) =~ ~s(url: "https://example.com", api_root: "[redacted]")
+      end
+
+      refute inspect(Server.client(url: "https://user:/#{@secret}@x/")) =~ @secret
+      assert inspect(Server.client(api_root: nil)) =~ "api_root: nil"
+    end
+
     test "accepts plain HTTP on this computer only" do
       for host <- ["localhost:5005", "127.0.0.1", "[::1]:5005"] do
         assert %Client{} = Client.new(url: "http://#{host}", api_root: "/api1/")
@@ -120,6 +120,7 @@ defmodule Deniro.ClientTest do
             [url: "https://user:#{@secret}@example.com"],
             [url: "ftp://example.com/#{@secret}"],
             [url: "https://"],
+            [url: "https://exa mple.com/#{@secret}"],
             [url: "http://example.com/#{@secret}"],
             [url: "http://localhost.example.com"],
             [url: "example.com"],

@@ -58,22 +58,20 @@ defmodule Deniro.V21 do
   end
 
   @spec get_objects(Client.t(), String.t(), keyword()) :: result(Envelope.t())
-  def get_objects(client, collection_id, options) do
-    get_envelope(
-      client,
-      ["collections", collection_id, "objects"],
-      options,
-      [:id, :type, :version, :spec_version]
-    )
-  end
+  def get_objects(client, collection_id, options),
+    do: get_decoded(client, options, &get_raw_objects(client, collection_id, &1))
 
   @spec get_object(Client.t(), String.t(), String.t(), keyword()) :: result(Envelope.t())
   def get_object(client, collection_id, object_id, options) do
-    get_envelope(
+    get_decoded(
       client,
-      ["collections", collection_id, "objects", object_id],
       options,
-      [:version, :spec_version]
+      &get_page(
+        client,
+        ["collections", collection_id, "objects", object_id],
+        Filters.to_params(&1, [:version, :spec_version]),
+        fn map -> Envelope.from_map(map) end
+      )
     )
   end
 
@@ -98,35 +96,57 @@ defmodule Deniro.V21 do
   end
 
   @spec stream_objects(Client.t(), String.t(), keyword()) :: Enumerable.t(Envelope.t())
-  def stream_objects(client, collection_id, options),
-    do: Pages.stream(options, &get_objects(client, collection_id, &1))
+  def stream_objects(client, collection_id, options) do
+    {decoder, options} = pop_decoder(client, options)
+
+    # Decoding comes last, because `Pages` compares the pages as received.
+    options
+    |> Pages.stream(&get_raw_objects(client, collection_id, &1))
+    |> Stream.map(&Decoder.decode_envelope(&1, decoder))
+  end
 
   @spec stream_manifest(Client.t(), String.t(), keyword()) :: Enumerable.t(Manifest.t())
   def stream_manifest(client, collection_id, options),
     do: Pages.stream(options, &get_manifest(client, collection_id, &1))
 
-  defp get_envelope(client, segments, options, match_fields) do
-    {decoder, options} = Keyword.pop(options, :decoder, client.decoder)
-    params = Filters.to_params(options, match_fields)
+  defp get_decoded(client, options, fetch) do
+    {decoder, options} = pop_decoder(client, options)
 
-    with {:ok, envelope} <- get_page(client, segments, params, &Envelope.from_map/1) do
-      {objects, errors} = Decoder.decode_all(envelope.objects, decoder)
-      {:ok, %{envelope | objects: objects, errors: errors}}
-    end
+    with {:ok, envelope} <- fetch.(options),
+         do: {:ok, Decoder.decode_envelope(envelope, decoder)}
+  end
+
+  defp pop_decoder(client, options), do: Keyword.pop(options, :decoder, client.decoder)
+
+  defp get_raw_objects(client, collection_id, options) do
+    get_page(
+      client,
+      ["collections", collection_id, "objects"],
+      Filters.to_params(options, [:id, :type, :version, :spec_version]),
+      &Envelope.from_map/1
+    )
   end
 
   defp get_page(client, segments, params, from_map) do
     with {:ok, map, response} <- get(client, segments, params),
-         {:ok, page} <- from_map.(map) do
+         {:ok, page} <- from_map.(map),
+         :ok <- check_paging(page) do
       {:ok,
        %{
          page
-         | more: page.more == true,
-           date_added_first: date_header(response, "x-taxii-date-added-first"),
+         | date_added_first: date_header(response, "x-taxii-date-added-first"),
            date_added_last: date_header(response, "x-taxii-date-added-last")
        }}
     end
   end
+
+  # A wrong type would end a stream early, or break its next request.
+  defp check_paging(%{more: more}) when not is_boolean(more), do: Resource.invalid("page")
+
+  defp check_paging(%{more: true, next: next}) when not is_binary(next) and next != nil,
+    do: Resource.invalid("page")
+
+  defp check_paging(_page), do: :ok
 
   defp get(client, segments, params \\ []),
     do: HTTP.get(client, Client.endpoint_url(client, segments), params)
