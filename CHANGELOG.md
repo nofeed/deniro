@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-20
+
 ### Added
 
 - The read side of TAXII 2.1: discovery, API roots, collections, objects, object versions,
@@ -19,4 +21,5 @@ All notable changes to this project are documented here. The format is based on
   that cannot be decoded.
 - Retries that respect `Retry-After`, up to a limit, and telemetry events.
 
-[Unreleased]: https://github.com/nofeed/deniro/commits/main
+[Unreleased]: https://github.com/nofeed/deniro/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/nofeed/deniro/releases/tag/v0.1.0
