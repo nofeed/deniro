@@ -143,6 +143,55 @@ defmodule Deniro.StreamTest do
     assert client() |> Deniro.stream_objects("c") |> consume() == {["a", "b"], :pagination_loop}
   end
 
+  describe "streams that would not end stop" do
+    # Pages count up, so that none repeats.
+    defp endless(fun) do
+      counter = :counters.new(1, [])
+
+      stub(fn _query ->
+        :counters.add(counter, 1, 1)
+        fun.(:counters.get(counter, 1))
+      end)
+    end
+
+    defp pages(options \\ []),
+      do: client() |> Deniro.stream_objects("c", options) |> Stream.take(50)
+
+    test "after 10 pages in a row without objects" do
+      endless(&{page([], more: true, next: "#{&1}"), []})
+      assert_raise Error, ~r/10 pages in a row without objects/, fn -> Stream.run(pages()) end
+
+      # The last page, or one with an object, ends the row.
+      endless(&{page([], more: &1 < 11, next: "#{&1}"), []})
+      assert consume(pages()) == {[], :pagination_loop}
+      endless(&{page([], more: &1 < 10, next: "#{&1}"), []})
+      assert Enum.count(pages()) == 10
+      endless(&{page(if(&1 == 9, do: ["a"], else: []), more: &1 < 19, next: "#{&1}"), []})
+      assert Enum.count(pages()) == 19
+    end
+
+    test "but not for pages that only differ in their dates" do
+      endless(&{page([], more: true), last("2026-01-01T00:00:0#{&1}Z")})
+      assert pages() |> Enum.take(5) |> length() == 5
+    end
+
+    test "when the date goes back, or stays the same with other objects" do
+      endless(&{page([&1], more: true), last("2026-01-01T00:00:0#{9 - &1}Z")})
+      assert consume(pages()) == {[1, 2], :pagination_loop}
+      assert_raise Error, ~r/not later/, fn -> Stream.run(pages()) end
+
+      endless(&{page([&1], more: true), last("2026-01-01T00:00:00Z")})
+      assert consume(pages()) == {[1, 2], :pagination_loop}
+    end
+
+    test "when the first date is not later than the caller's" do
+      for added_after <- ["2026-01-01T01:00:00+01:00", ~U[2026-01-01 00:00:00Z]] do
+        endless(&{page([&1], more: true), last("2026-01-01T00:00:00Z")})
+        assert consume(pages(added_after: added_after)) == {[1], :pagination_loop}
+      end
+    end
+  end
+
   test "raises when there is no way to continue, after the last page" do
     stub(fn _query -> {page(["a"], more: true), []} end)
     stream = Deniro.stream_objects(client(), "c")

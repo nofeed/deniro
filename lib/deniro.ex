@@ -8,7 +8,7 @@ defmodule Deniro do
       iex> {:ok, discovery} = Deniro.discover(client)
       iex> discovery.default
       "https://example.com/api2/"
-      iex> client = %{client | api_root: discovery.default}
+      iex> client = Deniro.Client.put_api_root(client, discovery.default)
       iex> {:ok, [collection | _]} = Deniro.list_collections(client)
       iex> collection.title
       "High Value Indicator Collection"
@@ -63,11 +63,12 @@ defmodule Deniro do
 
   Every request is a `:telemetry.span/3`, including its retries:
 
-    * `[:deniro, :request, :start]` - metadata: `path`
-    * `[:deniro, :request, :stop]` - measurements: `duration`; metadata: `path` and
+    * `[:deniro, :request, :start]` - metadata: `host` and `path`
+    * `[:deniro, :request, :stop]` - measurements: `duration`; metadata: `host`, `path` and
       `status`, which is `nil` if there was no response
     * `[:deniro, :request, :exception]` - when a request raises, such as in a custom
-      `Req` step. Measurements: `duration`; metadata: `path`, `kind`, `reason` and `stacktrace`
+      `Req` step. Measurements: `duration`; metadata: `host`, `path`, `kind`,
+      `reason` and `stacktrace`
   """
 
   alias Deniro.{
@@ -248,7 +249,8 @@ defmodule Deniro do
   `:added_after` set to the `date_added_last` of the page, as section 3.5 describes. Objects
   that were added at that same instant but did not fit in the page are then
   skipped, which a larger `:limit` makes less likely. If there is no such
-  date either the error is `:missing_cursor`, and if the server repeats a page it is
+  date either the error is `:missing_cursor`. If the server repeats a page, sends 10 in a
+  row without objects, or a date that is not later than the last one, it is
   `:pagination_loop`.
   """
   @spec stream_objects(Client.t(), collection_id :: String.t(), keyword()) ::

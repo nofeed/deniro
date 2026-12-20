@@ -15,20 +15,26 @@ defmodule Deniro.Client do
 
   Every function but `Deniro.discover/1` needs an `:api_root`, in either form that
   discovery returns: relative to `:url`, or a full URL. To use one that was
-  discovered, update the struct:
+  discovered, call `put_api_root/2`:
 
       iex> client = Deniro.Client.new(url: "https://taxii.example.com")
-      iex> %{client | api_root: "/api2/"}
+      iex> Deniro.Client.put_api_root(client, "/api2/")
       #Deniro.Client<url: "https://taxii.example.com", api_root: "/api2/", ...>
 
-  A server can advertise API roots on other hosts. The client sends its credentials to
-  whatever `:api_root` it has, so check the host of a full URL first.
+  A server can advertise API roots on other hosts. A client only sends its credentials to
+  the scheme, host and port of its `:url`, and raises `ArgumentError` for any other API
+  root. To use one, build a client for that host, with the credentials meant for it.
+
+  ## Changing a client
+
+  Build a new client to change anything but the API root. Updating `:url` in the struct
+  neither validates it nor rebuilds the rest of the client.
   """
 
-  alias Deniro.{Decoder, Options, Retry}
+  alias Deniro.{Auth, Decoder, Options, Retry}
 
   @enforce_keys [:url, :request]
-  defstruct [:url, :api_root, :decoder, :request]
+  defstruct [:url, :api_root, :decoder, :request, :max_body_size]
 
   @typedoc """
   The credentials to send.
@@ -37,7 +43,11 @@ defmodule Deniro.Client do
     * `{:bearer, token}` - a bearer token
     * `{:header, name, value}` - an API key in a custom header
     * `{:mtls, options}` - a client certificate, as `t::ssl.tls_client_option/0` options
-      such as `:certfile` and `:keyfile`
+      such as `:certfile` and `:keyfile`. Prefer `:keyfile` to `:key`: `inspect/1` of the
+      client's `request` shows a raw `:key`, and what is in `:certs_keys`, but no `:password`
+
+  Values cannot have control characters, such as the newline at the end of a file, nor
+  start or end with whitespace.
   """
   @type auth ::
           {:basic, user :: String.t(), password :: String.t()}
@@ -49,7 +59,8 @@ defmodule Deniro.Client do
           url: String.t(),
           api_root: String.t() | nil,
           decoder: Decoder.t() | nil,
-          request: Req.Request.t()
+          request: Req.Request.t(),
+          max_body_size: pos_integer() | :infinity
         }
 
   @user_agent "deniro/#{Mix.Project.config()[:version]}"
@@ -59,15 +70,23 @@ defmodule Deniro.Client do
 
     * `:url` (required) - the server, such as `"https://taxii.example.com"`. It has to be
       HTTPS, as the specification requires, unless the host is `localhost`, `127.0.0.1` or
-      `::1`. The same goes for an `:api_root` that is a full URL
-    * `:api_root` - the API root to use
-    * `:auth` - see `t:auth/0`
+      `::1`. If its path ends in `/taxii2` or `/taxii2/`, `Deniro.discover/1` requests it as
+      given. Otherwise it requests `/taxii2/` on that host, as the specification says
+    * `:api_root` - the API root to use, on the same scheme, host and port as `:url`
+    * `:auth` - see `t:auth/0`. Also takes a list, such as
+      `[{:mtls, options}, {:basic, user, password}]`, with at most one of each kind, and
+      only one of `:basic` and `:bearer`
     * `:decoder` - a `Deniro.Decoder` for the objects of envelopes
     * `:max_retry_after` - the longest `Retry-After` to wait for, in milliseconds.
       A response that asks for more is an error, with the wait in `retry_after`.
       Defaults to 60 seconds
-    * `:req_options` - options for `Req.new/1`, except `:redirect`. Redirects are never
-      followed: they are errors, with their `status`
+    * `:max_body_size` - the largest response body to accept, in bytes, or `:infinity`. A
+      larger one is an error, `:response_too_large`. Defaults to 128 MB (134,217,728 bytes)
+    * `:req_options` - options for `Req.new/1`. These cannot be changed:
+      * `:redirect` - redirects are never followed: they are errors, with their `status`
+      * `:compressed` - responses are never compressed, because a small one could decompress
+        to more than `:max_body_size`
+      * `:into` and `:decode_body` - the client collects and decodes the body itself
 
   `Req` retries requests that fail in a way that may be temporary, 3 times by default. To
   change that, pass its `:max_retries`, `:retry_delay` or `:retry` in `:req_options`.
@@ -86,20 +105,52 @@ defmodule Deniro.Client do
         :auth,
         :decoder,
         max_retry_after: to_timeout(second: 60),
+        max_body_size: 128 * 1024 * 1024,
         req_options: []
       ])
+
+    unless is_integer(options[:max_retry_after]) and options[:max_retry_after] >= 0,
+      do: raise(ArgumentError, "expected :max_retry_after to be a non-negative integer")
+
+    unless options[:max_body_size] == :infinity or
+             (is_integer(options[:max_body_size]) and options[:max_body_size] > 0),
+           do:
+             raise(ArgumentError, "expected :max_body_size to be a positive integer or :infinity")
 
     %__MODULE__{
       url: validate_url!(options[:url]),
       api_root: options[:api_root],
-      decoder: options[:decoder],
-      request: options |> request() |> authenticate(options[:auth])
+      decoder: Decoder.validate!(options[:decoder]),
+      request: options |> request() |> Auth.add(options[:auth]),
+      max_body_size: options[:max_body_size]
     }
+  end
+
+  @doc """
+  Sets the API root, such as one that `Deniro.discover/1` returned.
+
+  Raises `ArgumentError` if it is not on the scheme, host and port of the client's `:url`.
+
+      iex> client = Deniro.Client.new(url: "https://taxii.example.com")
+      iex> Deniro.Client.put_api_root(client, "https://other.example.net/api1/")
+      ** (ArgumentError) the API root is on another host; build a Deniro.Client for that host
+  """
+  @spec put_api_root(t(), String.t()) :: t()
+  def put_api_root(%__MODULE__{url: url} = client, api_root) when is_binary(api_root) do
+    merge_api_root!(url, api_root)
+    %{client | api_root: api_root}
   end
 
   @doc false
   @spec discovery_url(t()) :: URI.t()
-  def discovery_url(%__MODULE__{url: url}), do: URI.merge(url, "/taxii2/")
+  def discovery_url(%__MODULE__{url: url}) do
+    uri = URI.parse(url)
+
+    # Some servers have it under a prefix, such as ThreatConnect.
+    if String.ends_with?(uri.path || "", ["/taxii2", "/taxii2/"]),
+      do: uri,
+      else: URI.merge(uri, "/taxii2/")
+  end
 
   # The URL of an endpoint of the API root. All of them end in a slash (section 3.1).
   @doc false
@@ -110,12 +161,33 @@ defmodule Deniro.Client do
 
   def endpoint_url(%__MODULE__{url: url, api_root: api_root}, segments) do
     path = Enum.map_join(segments, &"#{encode_segment!(&1)}/")
-    url |> URI.merge(api_root) |> check_secure!() |> URI.append_path("/" <> path)
+    url |> merge_api_root!(api_root) |> URI.append_path("/" <> path)
   end
+
+  # Requests carry the credentials, so they only go where `:url` does. An API root
+  # can look relative but have a host, such as "//example.net/api/".
+  defp merge_api_root!(url, api_root) do
+    uri = url |> URI.merge(api_root) |> check_secure!()
+
+    if origin(uri) != origin(URI.parse(url)),
+      do:
+        raise(
+          ArgumentError,
+          "the API root is on another host; build a Deniro.Client for that host"
+        )
+
+    uri
+  end
+
+  defp origin(%URI{scheme: scheme, host: host, port: port}),
+    do: {scheme, String.downcase(host), port || URI.default_port(scheme)}
 
   # Escaping does not help here: servers read an escaped ".." as "..".
   defp encode_segment!(segment) when segment in ["", ".", ".."],
     do: raise(ArgumentError, "#{inspect(segment)} is not an identifier")
+
+  defp encode_segment!(segment) when not is_binary(segment),
+    do: raise(ArgumentError, "expected an identifier to be a string, got: #{inspect(segment)}")
 
   defp encode_segment!(segment), do: URI.encode(segment, &URI.char_unreserved?/1)
 
@@ -158,31 +230,6 @@ defmodule Deniro.Client do
       options[:req_options]
     )
   end
-
-  defp authenticate(request, nil), do: request
-
-  defp authenticate(request, {:basic, user, password})
-       when is_binary(user) and is_binary(password),
-       do: Req.merge(request, auth: {:basic, "#{user}:#{password}"})
-
-  defp authenticate(request, {:bearer, token}) when is_binary(token),
-    do: Req.merge(request, auth: {:bearer, token})
-
-  defp authenticate(request, {:header, name, value}) when is_binary(name) and is_binary(value),
-    do: Req.merge(request, headers: [{name, value}])
-
-  defp authenticate(request, {:mtls, options}) when is_list(options) do
-    connect_options =
-      request
-      |> Req.Request.get_option(:connect_options, [])
-      |> Keyword.update(:transport_opts, options, &Keyword.merge(&1, options))
-
-    Req.merge(request, connect_options: connect_options)
-  end
-
-  # The value may hold a secret, so it is not shown.
-  defp authenticate(_request, _auth),
-    do: raise(ArgumentError, "invalid :auth, see t:Deniro.Client.auth/0")
 
   defimpl Inspect do
     import Inspect.Algebra

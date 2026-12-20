@@ -2,38 +2,66 @@ defmodule Deniro.V21.Pages do
   @moduledoc false
   # Pagination (section 3.5).
 
-  alias Deniro.{Envelope, Error, Manifest}
+  alias Deniro.{Envelope, Error, Manifest, Timestamp}
 
   @type page :: Envelope.t() | Manifest.t()
 
-  @doc "Streams the pages that `fetch` returns for the options, raising its errors."
-  @spec stream(keyword(), (keyword() -> {:ok, page()} | {:error, Error.t()})) :: Enumerable.t()
+  # A server may filter out all the objects of a page, but hardly of this many.
+  @max_empty_pages 10
+
+  @doc """
+  Streams the pages that `fetch` returns for the options, raising its errors.
+
+  `fetch` also returns the body of the response, to recognise a page that repeats.
+  """
+  @spec stream(keyword(), (keyword() -> {:ok, {page(), binary()}} | {:error, Error.t()})) ::
+          Enumerable.t()
   def stream(options, fetch) do
-    Stream.unfold({{:ok, options}, MapSet.new()}, fn
-      {:done, _seen} ->
+    Stream.unfold({{:ok, options}, MapSet.new(), 0}, fn
+      {:done, _seen, _empty} ->
         nil
 
-      {options, seen} ->
+      {options, seen, empty} ->
         options = Error.unwrap!(options)
-        page = options |> fetch.() |> Error.unwrap!()
-        {page, {next_options(page, options), check_new!(seen, page)}}
+        {page, body} = options |> fetch.() |> Error.unwrap!()
+        seen = check_new!(seen, page, body)
+        empty = if page.objects == [], do: empty + 1, else: 0
+        {page, {next_options(page, options, empty), seen, empty}}
     end)
   end
 
-  defp next_options(%{more: false}, _options), do: :done
+  defp next_options(%{more: false}, _options, _empty), do: :done
 
-  defp next_options(%{next: next}, options) when next not in [nil, ""],
+  defp next_options(_page, _options, @max_empty_pages),
+    do: Error.new(:pagination_loop, cause: {:empty_pages, @max_empty_pages})
+
+  defp next_options(%{next: next}, options, _empty) when next not in [nil, ""],
     do: {:ok, Keyword.put(options, :next, next)}
 
-  defp next_options(%{date_added_last: %DateTime{} = last}, options),
-    do: {:ok, options |> Keyword.delete(:next) |> Keyword.put(:added_after, last)}
+  defp next_options(%{date_added_last: %DateTime{} = last}, options, _empty) do
+    if later?(last, options[:added_after]),
+      do: {:ok, options |> Keyword.delete(:next) |> Keyword.put(:added_after, last)},
+      else: Error.new(:pagination_loop, cause: :date_not_later)
+  end
 
-  defp next_options(_page, _options), do: Error.new(:missing_cursor)
+  defp next_options(_page, _options, _empty), do: Error.new(:missing_cursor)
+
+  defp later?(_last, nil), do: true
+
+  defp later?(last, added_after) do
+    {:ok, previous} = Timestamp.parse(added_after)
+    DateTime.after?(last, previous)
+  end
 
   # Pages are compared, not cursors: a server may use the same `next` for every
-  # page, as medallion does. Hashes keep a long stream from holding its pages.
-  defp check_new!(seen, page) do
-    hash = :crypto.hash(:sha256, :erlang.term_to_binary(page, [:deterministic]))
-    if hash in seen, do: raise(%Error{reason: :pagination_loop}), else: MapSet.put(seen, hash)
+  # page, as medallion does. Hashes keep a long stream from holding its pages. The
+  # dates are part of a page, but come from the headers.
+  #
+  # The last page cannot repeat one, as their `more` differs.
+  defp check_new!(seen, %{more: false}, _body), do: seen
+
+  defp check_new!(seen, page, body) do
+    key = {page.date_added_first, page.date_added_last, :crypto.hash(:sha256, body)}
+    if key in seen, do: raise(%Error{reason: :pagination_loop}), else: MapSet.put(seen, key)
   end
 end

@@ -12,15 +12,18 @@ defmodule Deniro.V21.Filters do
 
     params = for {name, value} <- options, value != nil, do: {name, param(name, value)}
 
+    match = match || []
+
+    unless Keyword.keyword?(match),
+      do: raise(ArgumentError, "expected :match to be a keyword list")
+
     match_params =
-      for {field, value} <- Options.validate!(match || [], fields),
+      for {field, value} <- Options.validate!(match, fields),
           value != nil,
-          do: {match_name(field), match_value(value)}
+          do: {match_name(field), match_value(field, value)}
 
     params ++ match_params
   end
-
-  defp param(:added_after, %DateTime{} = datetime), do: Timestamp.format(datetime)
 
   defp param(:added_after, value) do
     case Timestamp.parse(value) do
@@ -41,14 +44,22 @@ defmodule Deniro.V21.Filters do
   defp match_name(:version), do: :"match[version]"
   defp match_name(:spec_version), do: :"match[spec_version]"
 
-  defp match_value(values), do: values |> List.wrap() |> Enum.map_join(",", &match_term/1)
+  defp match_value(field, values),
+    do: values |> List.wrap() |> Enum.map_join(",", &match_term(field, &1))
+
+  defp match_term(:version, version)
+       when is_atom(version) and version not in [:first, :last, :all] do
+    raise ArgumentError,
+          "expected :version to be :first, :last, :all, a DateTime or a string, " <>
+            "got: #{inspect(version)}"
+  end
 
   # A version has to match exactly, and STIX timestamps have at least milliseconds.
-  defp match_term(%DateTime{microsecond: {microsecond, precision}} = datetime) do
+  defp match_term(_field, %DateTime{microsecond: {microsecond, precision}} = datetime) do
     %{datetime | microsecond: {microsecond, max(precision, 3)}}
     |> DateTime.shift_zone!("Etc/UTC")
     |> DateTime.to_iso8601()
   end
 
-  defp match_term(value), do: to_string(value)
+  defp match_term(_field, value), do: to_string(value)
 end

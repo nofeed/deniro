@@ -78,6 +78,93 @@ defmodule Deniro.ErrorTest do
     assert Exception.message(error) == "the request failed: non-existing domain"
   end
 
+  test "a header that Mint refuses is not shown" do
+    sign = &Req.Request.append_request_steps(&1, sign: fn r -> put_bad_header(r) end)
+    client = Deniro.Client.new(url: Server.listen(""), req_options: [plugins: [sign]])
+
+    assert {:error, %Error{reason: :transport, cause: cause} = error} = Deniro.discover(client)
+    assert %Req.HTTPError{reason: {:invalid_header_value, "x-signature", :redacted}} = cause
+    assert Exception.message(error) =~ "x-signature"
+    refute Exception.message(error) <> inspect(error) =~ "s3cr3t"
+  end
+
+  defp put_bad_header(request), do: Req.Request.put_header(request, "x-signature", "s3cr3t\n")
+
+  describe "the size of a response" do
+    defp limited(status, body, limit, headers \\ []),
+      do:
+        request(
+          status,
+          body,
+          headers,
+          Server.client(max_body_size: limit, req_options: [retry: false])
+        )
+
+    test "can be up to the limit" do
+      body = ~s({"objects": []})
+      assert {:ok, _} = limited(200, body, byte_size(body))
+      assert {:ok, _} = limited(200, body, :infinity)
+
+      assert {:error, %Error{reason: :response_too_large, status: 200} = error} =
+               limited(200, body, byte_size(body) - 1)
+
+      assert Exception.message(error) == "the response is larger than :max_body_size, 14 bytes"
+    end
+
+    test "is refused for its Content-Length, or for the body if that is larger" do
+      for {length, body} <- [{"1000", "{}"}, {"2", String.duplicate(" ", 101)}] do
+        assert {:error, %Error{reason: :response_too_large}} =
+                 limited(200, body, 100, [{"content-length", length}])
+      end
+
+      assert {:ok, _} = limited(200, "{}", 100, [{"content-length", "unknown"}])
+    end
+
+    test "has the same limit for errors" do
+      body = JSON.encode!(%{title: String.duplicate("a", 100)})
+
+      for status <- [404, 500] do
+        assert {:error, %Error{reason: :response_too_large, status: ^status, title: nil}} =
+                 limited(status, body, 100)
+
+        assert {:error, %Error{status: ^status, title: "a" <> _}} = limited(status, body, 1000)
+      end
+    end
+
+    test "is counted as the chunks arrive" do
+      chunk = "14\r\n" <> String.duplicate(" ", 20) <> "\r\n"
+      type = "content-type: application/json\r\n"
+      head = "HTTP/1.1 200 OK\r\n" <> type <> "transfer-encoding: chunked\r\n\r\n"
+
+      # It never ends, so this only returns if the client stops reading.
+      url = Server.listen([head, List.duplicate(chunk, 10)])
+      client = Deniro.Client.new(url: url, max_body_size: 100, req_options: [retry: false])
+      assert {:error, %Error{reason: :response_too_large}} = Deniro.discover(client)
+
+      url = Server.listen([head, chunk, "d\r\n{\"title\":\"T\"}\r\n", "0\r\n\r\n"])
+      client = Deniro.Client.new(url: url, max_body_size: 100, req_options: [retry: false])
+      assert {:ok, %Deniro.Discovery{title: "T"}} = Deniro.discover(client)
+    end
+
+    test "cannot be hidden by compression, and steps of the caller get a binary" do
+      test = self()
+
+      see = fn {request, response} ->
+        send(test, {:seen, request, response.body})
+        {request, response}
+      end
+
+      Req.Test.stub(Server, &Server.respond(&1, 200, %{title: "T"}))
+      plugin = &Req.Request.prepend_response_steps(&1, see: see)
+      client = Server.client(req_options: [compressed: true, plugins: [plugin]])
+
+      assert {:ok, _} = Deniro.discover(client)
+      assert_received {:seen, request, ~s({"title":"T"})}
+      assert request.options.compressed == false
+      refute is_map_key(request.headers, "accept-encoding")
+    end
+  end
+
   describe "media types" do
     for type <- [
           "application/taxii+json;version=2.1",
@@ -208,6 +295,46 @@ defmodule Deniro.ErrorTest do
 
       assert {:error, %Error{reason: :rate_limited, retry_after: 1_000}} =
                Deniro.get_objects(client, "c")
+    end
+
+    test "Retry-After is seconds or an HTTP date" do
+      date = &Calendar.strftime(DateTime.add(DateTime.utc_now(), &1), "%a, %d %b %Y %H:%M:%S GMT")
+      parse = &Deniro.Retry.retry_after(%Req.Response{headers: %{"retry-after" => &1}})
+
+      assert parse.(["0"]) == {:ok, 0}
+      assert parse.(["120"]) == {:ok, 120_000}
+      assert {:ok, delay} = parse.([date.(60)])
+      assert delay in 55_000..60_000
+
+      assert Deniro.Retry.retry_after(%Req.Response{}) == :none
+      assert parse.(["Sun, 06 Nov 1994 08:49:37 GMT"]) == :none
+
+      for values <- [
+            ["1", "2"],
+            [""],
+            ["-5"],
+            ["1.5"],
+            ["1 "],
+            # The wrong day of the week, month, day and zone, and the obsolete formats.
+            ["Mon, 06 Nov 1994 08:49:37 GMT"],
+            ["Sun, 06 Abc 1994 08:49:37 GMT"],
+            ["Sun, 32 Nov 1994 08:49:37 GMT"],
+            ["Sun, 06 Nov 1994 08:49:37 CET"],
+            ["Sunday, 06-Nov-94 08:49:37 GMT"],
+            ["Sun Nov  6 08:49:37 1994"]
+          ] do
+        assert parse.(values) == :invalid
+      end
+    end
+
+    test "do not happen with several Retry-After headers" do
+      Req.Test.stub(Server, fn conn ->
+        conn = Plug.Conn.prepend_resp_headers(conn, [{"retry-after", "0"}, {"retry-after", "1"}])
+        Server.respond(conn, 429, "{}")
+      end)
+
+      assert {:error, %Error{reason: :rate_limited, retry_after: nil}} =
+               Deniro.discover(Server.client())
     end
 
     test "do not happen with a Retry-After that is not valid" do

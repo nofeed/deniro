@@ -7,6 +7,7 @@ defmodule Deniro.Discovery do
   """
 
   alias Deniro.{Error, Resource}
+  require Resource
 
   @enforce_keys [:title]
   defstruct [:title, :description, :contact, :default, api_roots: [], custom: %{}]
@@ -22,8 +23,13 @@ defmodule Deniro.Discovery do
 
   @doc false
   @spec from_map(term()) :: {:ok, t()} | {:error, Error.t()}
-  def from_map(%{"title" => title} = map) when title != nil,
-    do: {:ok, Resource.build(__MODULE__, map)}
+  def from_map(%{"title" => title} = map) when title != nil do
+    default = map["default"]
+
+    if Resource.strings?(map["api_roots"]) and (is_nil(default) or is_binary(default)),
+      do: {:ok, Resource.build(map)},
+      else: Resource.invalid("discovery")
+  end
 
   def from_map(_value), do: Resource.invalid("discovery")
 end

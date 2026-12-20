@@ -11,13 +11,16 @@ defmodule Deniro.Error do
     * `:unexpected_media_type` - the response is not TAXII, such as an HTML login page
     * `:invalid_json` and `:invalid_response` - the body is not JSON, or not the resource
       it should be
+    * `:response_too_large` - the body is larger than the `:max_body_size` of the client
     * `:transport` - the request failed without a usable response
-    * `:pagination_loop` - the server sent the same page twice
+    * `:pagination_loop` - following the pages would not end: the server sent the same page
+      twice, 10 pages in a row without objects, or a date that is not later than the last
     * `:missing_cursor` - the server has more pages but does not say how to get them
 
   `status` is the HTTP status. `title`, `description`, `error_id`, `error_code`,
   `http_status`, `external_details` and `details` are the server's own error message
-  (section 3.6.1), unchecked. `retry_after` is the wait the server asked for, in
+  (section 3.6.1), kept as sent: a server can use other types than the specification does.
+  `retry_after` is the wait the server asked for, in
   milliseconds. `cause` is the underlying term, such as a `Req.TransportError`.
 
       iex> error = %Deniro.Error{reason: :not_found, status: 404, title: "No such collection"}
@@ -41,6 +44,7 @@ defmodule Deniro.Error do
           | :unexpected_media_type
           | :invalid_json
           | :invalid_response
+          | :response_too_large
           | :transport
           | :pagination_loop
           | :missing_cursor
@@ -48,13 +52,13 @@ defmodule Deniro.Error do
   @type t :: %__MODULE__{
           reason: reason(),
           status: pos_integer() | nil,
-          title: String.t() | nil,
-          description: String.t() | nil,
-          error_id: String.t() | nil,
-          error_code: String.t() | nil,
-          http_status: String.t() | nil,
-          external_details: String.t() | nil,
-          details: map() | nil,
+          title: term(),
+          description: term(),
+          error_id: term(),
+          error_code: term(),
+          http_status: String.t() | integer() | nil,
+          external_details: term(),
+          details: term(),
           retry_after: non_neg_integer() | nil,
           cause: term()
         }
@@ -68,6 +72,8 @@ defmodule Deniro.Error do
     :external_details,
     :details
   ]
+
+  @server_keys Resource.with_keys(@server_fields)
 
   defexception [:reason, :status, :retry_after, :cause | @server_fields]
 
@@ -86,8 +92,8 @@ defmodule Deniro.Error do
   @doc false
   @spec put_server_message(t(), term()) :: t()
   def put_server_message(%__MODULE__{} = error, %{} = message) do
-    {fields, _custom} = Resource.split(message, @server_fields)
-    struct!(error, fields)
+    {error, _custom} = Resource.fill(error, @server_keys, message)
+    error
   end
 
   def put_server_message(%__MODULE__{} = error, _not_a_message), do: error
@@ -110,6 +116,15 @@ defmodule Deniro.Error do
 
   defp describe(%{reason: :unexpected_media_type, cause: media_type}),
     do: "expected a TAXII response, the server sent #{inspect(media_type)}"
+
+  defp describe(%{reason: :response_too_large, cause: {:max_body_size, limit}}),
+    do: "the response is larger than :max_body_size, #{limit} bytes"
+
+  defp describe(%{reason: :pagination_loop, cause: {:empty_pages, count}}),
+    do: "the server sent #{count} pages in a row without objects, and has more"
+
+  defp describe(%{reason: :pagination_loop, cause: :date_not_later}),
+    do: "the server has more pages but its X-TAXII-Date-Added-Last is not later than before"
 
   defp describe(%{reason: :pagination_loop}), do: "the server sent the same page twice"
 
