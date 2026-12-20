@@ -31,3 +31,6 @@ deniro-*.tar
 .devenv.*
 .direnv/
 devenv.local.nix
+
+# Keys of the review tools.
+.env

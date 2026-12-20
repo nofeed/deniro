@@ -8,6 +8,13 @@
   };
 
   scripts = {
+    fetch-deps.exec = ''
+      set -e
+      mix local.hex --force --if-missing
+      mix local.rebar --force --if-missing
+      mix deps.get --check-locked
+    '';
+
     check-format.exec = "mix format --check-formatted";
     check-credo.exec = "MIX_ENV=test mix credo --strict";
     check-dialyzer.exec = "MIX_ENV=test mix dialyzer";
@@ -21,15 +28,17 @@
     '';
 
     # Needs a running server, see the README.
-    check-integration.exec = "MIX_ENV=test mix test --only integration";
+    check-integration.exec = ''
+      set -e
+      fetch-deps
+      MIX_ENV=test mix test --only integration
+    '';
   };
 
   # `devenv test` runs every check but the integration tests, as CI does.
   enterTest = ''
     set -e
-    mix local.hex --force --if-missing
-    mix local.rebar --force --if-missing
-    mix deps.get --check-locked
+    fetch-deps
     mix hex.audit
     check-format
     check-tests
