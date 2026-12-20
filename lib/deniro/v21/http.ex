@@ -33,8 +33,8 @@ defmodule Deniro.V21.HTTP do
     |> handle()
   end
 
-  # Collects the body as a list, because appending to a binary copies a large one
-  # many times. An integer is always less than `:infinity`.
+  # Collects the body as a list to count its bytes against the limit, not for speed.
+  # An integer is always less than `:infinity`.
   defp collect({:data, data}, {request, response}, limit) do
     size = Req.Response.get_private(response, :deniro_size, 0) + byte_size(data)
 

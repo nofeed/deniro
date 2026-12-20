@@ -70,12 +70,13 @@ defmodule Deniro.Client do
 
     * `:url` (required) - the server, such as `"https://taxii.example.com"`. It has to be
       HTTPS, as the specification requires, unless the host is `localhost`, `127.0.0.1` or
-      `::1`. If its path ends in `/taxii2` or `/taxii2/`, `Deniro.discover/1` requests it as
-      given. Otherwise it requests `/taxii2/` on that host, as the specification says
+      `::1`. If its path ends in `/taxii2` or `/taxii2/` after a prefix, such as
+      `/taxii/taxii2`, `Deniro.discover/1` requests it as given. Otherwise it requests
+      `/taxii2/` on that host, as the specification says
     * `:api_root` - the API root to use, on the same scheme, host and port as `:url`
     * `:auth` - see `t:auth/0`. Also takes a list, such as
       `[{:mtls, options}, {:basic, user, password}]`, with at most one of each kind, and
-      only one of `:basic` and `:bearer`
+      only one that sets the `authorization` header
     * `:decoder` - a `Deniro.Decoder` for the objects of envelopes
     * `:max_retry_after` - the longest `Retry-After` to wait for, in milliseconds.
       A response that asks for more is an error, with the wait in `retry_after`.
@@ -117,13 +118,14 @@ defmodule Deniro.Client do
            do:
              raise(ArgumentError, "expected :max_body_size to be a positive integer or :infinity")
 
-    %__MODULE__{
+    client = %__MODULE__{
       url: validate_url!(options[:url]),
-      api_root: options[:api_root],
       decoder: Decoder.validate!(options[:decoder]),
       request: options |> request() |> Auth.add(options[:auth]),
       max_body_size: options[:max_body_size]
     }
+
+    if options[:api_root] == nil, do: client, else: put_api_root(client, options[:api_root])
   end
 
   @doc """
@@ -141,13 +143,17 @@ defmodule Deniro.Client do
     %{client | api_root: api_root}
   end
 
+  def put_api_root(%__MODULE__{}, _api_root),
+    do: raise(ArgumentError, "expected :api_root to be a string")
+
   @doc false
   @spec discovery_url(t()) :: URI.t()
   def discovery_url(%__MODULE__{url: url}) do
     uri = URI.parse(url)
 
-    # Some servers have it under a prefix, such as ThreatConnect.
-    if String.ends_with?(uri.path || "", ["/taxii2", "/taxii2/"]),
+    # Some servers have it under a prefix, such as ThreatConnect, which has no final
+    # slash. At the root of a host there is one, and servers redirect without it.
+    if uri.path != "/taxii2" and String.ends_with?(uri.path || "", ["/taxii2", "/taxii2/"]),
       do: uri,
       else: URI.merge(uri, "/taxii2/")
   end

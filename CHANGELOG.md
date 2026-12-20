@@ -8,12 +8,21 @@ All notable changes to this project are documented here. The format is based on
 
 ## [0.1.1] - 2026-12-20
 
+**This patch release changes behaviour.** Code that worked with 0.1.0 can now fail, see Changed for
+the details:
+
+- API roots on another host than `:url` raise.
+- Responses are limited to 128 MB.
+- Credentials are validated.
+- The types of fields and arguments are checked more strictly.
+- Streams stop on pages that would never end.
+
 ### Fixed
 
 - Credentials no longer appear in error messages, nor in `inspect/1` of the client's `request` or
   with `structs: false`. A raw mutual TLS `:key` still does, so prefer `:keyfile`.
-- `Deniro.discover/1` requests `:url` itself if its path ends in `/taxii2`, for servers that have
-  discovery under a path, such as ThreatConnect.
+- `Deniro.discover/1` requests `:url` itself if its path is a prefix and `/taxii2`, for servers
+  that have discovery under a path, such as ThreatConnect.
 - Streams stop with `:pagination_loop` if the server sends 10 pages in a row without objects, or a
   date that is not later than the last one. They could be endless.
 - Streams take about as long as `get_objects/3` for the same page, and manifests are read in about
@@ -25,12 +34,14 @@ These can now fail where 0.1.0 did not:
 
 - An API root on another scheme, host or port than `:url` raises `ArgumentError`, because the
   credentials would go there. Build a client for that host.
+  `Deniro.Client.new/1` checks this too, so a wrong `:api_root` fails before the first request.
 - Credentials with control characters, such as a newline at the end, or with whitespace around them
   raise `ArgumentError`. So do header names that are not valid, and a Basic user with a colon.
 - Responses over 128 MB are an error, `:response_too_large`. See `:max_body_size`.
-- Resources with fields of the wrong type are an error, `:invalid_response`: `api_roots` and
-  `default` of a discovery, `versions`, the counts of a status, `id`, `title` and `media_types` of a
-  collection, and `id` and `version` of a manifest record.
+- Resources with fields of the wrong type are an error, `:invalid_response`: `title`, `api_roots`
+  and `default` of a discovery, `versions` of an API root or an object, `id`, `status` and the counts
+  of a status, `id`, `title` and `media_types` of a collection, `id`, `version` and `media_type` of a
+  manifest record, and `next` of a last page.
 - These raise `ArgumentError`: identifiers that are not strings, a `:match` that is not a keyword
   list, an unknown atom as `:version`, a `:decoder` that is not a function or a decoder module, a
   decoder that returns something else than `{:ok, term}` or `{:error, reason}`, and a

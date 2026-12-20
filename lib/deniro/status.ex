@@ -51,7 +51,7 @@ defmodule Deniro.Status do
           "pending_count" => pending
         } = map
       )
-      when nil not in [id, status] and is_count(total) and is_count(success) and
+      when is_binary(id) and is_binary(status) and is_count(total) and is_count(success) and
              is_count(failure) and is_count(pending) do
     with {:ok, timestamp} <- Resource.decode_timestamp(map["request_timestamp"]),
          {:ok, successes} <- Resource.decode_list(map["successes"], &StatusDetails.from_map/1),

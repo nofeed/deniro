@@ -11,17 +11,20 @@ defmodule Deniro.Auth do
     kinds = Enum.map(credentials, &kind/1)
 
     if kinds != Enum.uniq(kinds),
-      do: invalid!("only one of each kind, and only one of :basic and :bearer")
+      do: invalid!("only one of each kind, and only one that sets the authorization header")
 
     Enum.reduce(credentials, request, &put/2)
   end
 
-  # Both of them set the `authorization` header.
+  # `:authorization` is for all that set that header.
   defp kind({:basic, user, password}) when is_binary(user) and is_binary(password),
     do: :authorization
 
   defp kind({:bearer, token}) when is_binary(token), do: :authorization
-  defp kind({:header, name, value}) when is_binary(name) and is_binary(value), do: :header
+
+  defp kind({:header, name, value}) when is_binary(name) and is_binary(value),
+    do: if(String.downcase(name) == "authorization", do: :authorization, else: :header)
+
   defp kind({:mtls, options}) when is_list(options), do: :mtls
   # The value may hold a secret, so it is not shown.
   defp kind(_auth), do: invalid!("see t:Deniro.Client.auth/0")

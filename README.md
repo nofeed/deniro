@@ -89,7 +89,7 @@ Not every server follows the specification. This is what the library does about 
 
 | Server behaviour | What the library does |
 |---|---|
-| Discovery under a path, such as `/api/services/taxii/v2/taxii/taxii2` (ThreatConnect) | Requested as given if the path of `:url` ends in `/taxii2`. |
+| Discovery under a path, such as `/api/services/taxii/v2/taxii/taxii2` (ThreatConnect) | Requested as given if the path of `:url` is a prefix and `/taxii2`. A `/taxii2` without a prefix is requested as `/taxii2/`, because servers redirect it. |
 | API roots on another host | An `ArgumentError`, because the credentials would go there. Build a client for that host. |
 | `more` without `next` | Streams continue with `added_after`. Objects added at the same instant as the last one of a page can be skipped, which a larger `:limit` makes less likely. |
 | The same `next` for every page (medallion) | Accepted. Only a page that repeats is an error, `:pagination_loop`. |

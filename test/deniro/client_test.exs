@@ -174,6 +174,8 @@ defmodule Deniro.ClientTest do
             {[{:bearer, @secret}, {:bearer, @secret}], "only one of"},
             {[{:bearer, @secret}, {:basic, "u", @secret}], "only one of"},
             {[{:header, "a", @secret}, {:header, "b", @secret}], "only one of"},
+            {[{:header, "Authorization", @secret}, {:basic, "u", @secret}], "only one of"},
+            {[{:bearer, @secret}, {:header, "authorization", @secret}], "only one of"},
             {[{:bearer, @secret}, :other], "see t:"}
           ] do
         error = assert_raise ArgumentError, fn -> Server.client(auth: auth) end

@@ -56,6 +56,10 @@ defmodule Deniro.Resource do
   @spec invalid(String.t()) :: {:error, Error.t()}
   def invalid(resource), do: Error.new(:invalid_response, cause: {:expected, resource})
 
+  @doc "Whether a value is an optional string."
+  @spec string?(term()) :: boolean()
+  def string?(value), do: is_nil(value) or is_binary(value)
+
   @doc "Whether a value is an optional list of strings."
   @spec strings?(term()) :: boolean()
   def strings?(nil), do: true

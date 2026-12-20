@@ -242,6 +242,7 @@ defmodule DeniroTest do
       discovery = %{"title" => "T", "default" => "/a/", "api_roots" => ["/a/"]}
       status = "4.3-status" |> example() |> JSON.decode!()
       record = %{"id" => "1", "version" => "1", "date_added" => "2026-01-01T00:00:00Z"}
+      api_root = %{"title" => "T", "versions" => ["a"], "max_content_length" => "0"}
 
       collection = %{
         "id" => "1",
@@ -259,14 +260,15 @@ defmodule DeniroTest do
       for {valid, wrong, wrap, call} <- [
             {discovery,
              [{"api_roots", "/a/"}, {"api_roots", [1]}, {"default", 1}] ++
-               [{"default", ["/a/"]}], & &1, &Deniro.discover/1},
+               [{"default", ["/a/"]}, {"title", 5}], & &1, &Deniro.discover/1},
+            {api_root, [{"versions", "x"}, {"versions", [1]}], & &1, &Deniro.get_api_root/1},
             {%{"versions" => ["1"]}, [{"versions", "1"}, {"versions", [1]}], & &1,
              &Deniro.get_object_versions(&1, "c", "o")},
-            {status, counts, & &1, &Deniro.get_status(&1, "1")},
+            {status, [{"id", 1}, {"status", 1} | counts], & &1, &Deniro.get_status(&1, "1")},
             {collection,
              [{"id", 1}, {"title", %{}}, {"media_types", "a"}, {"media_types", [nil]}], & &1,
              &Deniro.get_collection(&1, "1")},
-            {record, [{"id", 1}, {"version", 1}], &%{objects: [&1]},
+            {record, [{"id", 1}, {"version", 1}, {"media_type", 3}], &%{objects: [&1]},
              &Deniro.get_manifest(&1, "1")}
           ],
           {name, value} <- wrong do
@@ -287,17 +289,13 @@ defmodule DeniroTest do
 
       for {body, calls} <- [
             {%{more: "true"}, calls},
-            {%{more: true, next: %{}}, Enum.take(calls, 2)}
+            {%{more: true, next: %{}}, Enum.take(calls, 2)},
+            {%{more: false, next: 5}, Enum.take(calls, 2)}
           ],
           call <- calls do
         stub_body(body)
         assert {:error, %Error{cause: {:expected, "page"}}} = call.(client())
       end
-    end
-
-    test "the next of the last page is not needed, so its type does not matter" do
-      stub_body(%{next: 5})
-      assert {:ok, %Envelope{more: false}} = Deniro.get_objects(client(), "c")
     end
 
     test "a required property that is null is missing" do
@@ -450,7 +448,7 @@ defmodule DeniroTest do
     end
 
     test "the API root needs a host if it is a full URL" do
-      client = client(api_root: "https:///api1/")
+      client = %{client() | api_root: "https:///api1/"}
       assert_raise ArgumentError, ~r/host/, fn -> Deniro.list_collections(client) end
     end
 
@@ -500,15 +498,21 @@ defmodule DeniroTest do
       end
     end
 
-    test "put_api_root/2 makes the same checks as a request" do
+    test "put_api_root/2 and new/1 make the same checks as a request" do
       for {api_root, message} <- [
             {"http://example.com/api1/", ~r/needs HTTPS/},
             {"https://user:s3cr3t@example.com/", ~r/cannot have credentials/},
-            {"https:///api1/", ~r/host/}
-          ] do
-        assert_raise ArgumentError, message, fn ->
-          Deniro.Client.put_api_root(client(), api_root)
-        end
+            {"https:///api1/", ~r/host/},
+            {"//evil.example.net/api1/", ~r/on another host/},
+            {1, ~r/expected :api_root to be a string/}
+          ],
+          use_root <- [&Deniro.Client.put_api_root(client(), &1), &client(api_root: &1)] do
+        error = assert_raise ArgumentError, message, fn -> use_root.(api_root) end
+        refute Exception.message(error) =~ "s3cr3t"
+      end
+
+      assert_raise ArgumentError, "expected :api_root to be a string", fn ->
+        Deniro.Client.put_api_root(client(), nil)
       end
 
       capture()
@@ -528,6 +532,7 @@ defmodule DeniroTest do
             {"/api/services/taxii/v2/taxii/taxii2", "/api/services/taxii/v2/taxii/taxii2"},
             {"/prefix/taxii2/", "/prefix/taxii2/"},
             {"/taxii2/", "/taxii2/"},
+            {"/taxii2", "/taxii2/"},
             {"", "/taxii2/"},
             {"/prefix", "/taxii2/"},
             {"/nottaxii2", "/taxii2/"}
@@ -549,14 +554,14 @@ defmodule DeniroTest do
 
     test "the API root cannot be plain HTTP" do
       capture()
-      client = client(api_root: "http://example.com/api1/", auth: {:bearer, "s3cr3t"})
+      client = %{client(auth: {:bearer, "s3cr3t"}) | api_root: "http://example.com/api1/"}
       assert_raise ArgumentError, ~r/needs HTTPS/, fn -> Deniro.list_collections(client) end
       refute_received {:request, _conn}
     end
 
     test "the API root cannot have credentials, as the URL cannot" do
       capture()
-      client = client(api_root: "https://user:s3cr3t@example.com/api1/")
+      client = %{client() | api_root: "https://user:s3cr3t@example.com/api1/"}
       error = assert_raise ArgumentError, fn -> Deniro.list_collections(client) end
       refute Exception.message(error) =~ "s3cr3t"
       refute_received {:request, _conn}

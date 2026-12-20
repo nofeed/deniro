@@ -23,10 +23,8 @@ defmodule Deniro.Discovery do
 
   @doc false
   @spec from_map(term()) :: {:ok, t()} | {:error, Error.t()}
-  def from_map(%{"title" => title} = map) when title != nil do
-    default = map["default"]
-
-    if Resource.strings?(map["api_roots"]) and (is_nil(default) or is_binary(default)),
+  def from_map(%{"title" => title} = map) when is_binary(title) do
+    if Resource.strings?(map["api_roots"]) and Resource.string?(map["default"]),
       do: {:ok, Resource.build(map)},
       else: Resource.invalid("discovery")
   end
