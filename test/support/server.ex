@@ -47,9 +47,7 @@ defmodule Deniro.Server do
     [
       url: "https://example.com",
       api_root: "/api1/",
-      req_options:
-        [plug: {Req.Test, __MODULE__}, retry_log_level: false, redirect_log_level: false] ++
-          req_options
+      req_options: [plug: {Req.Test, __MODULE__}, retry_log_level: false] ++ req_options
     ]
     |> Keyword.merge(options)
     |> Client.new()

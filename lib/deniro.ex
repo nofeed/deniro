@@ -41,16 +41,23 @@ defmodule Deniro do
 
   ## Following a feed
 
-  `stream_objects/3` fetches the pages of a collection as they are needed. Store
-  the `date_added_last` of each page once it is processed, and pass it as
-  `:added_after` the next time:
+  `stream_objects/3` fetches the pages of a collection as they are needed. Keep the
+  last `date_added_last`, save it once the stream ends, and pass it as `:added_after`
+  the next time:
+
+      cursor = load_cursor()
 
       client
-      |> Deniro.stream_objects(collection_id, added_after: load_cursor())
-      |> Enum.each(fn envelope ->
+      |> Deniro.stream_objects(collection_id, added_after: cursor)
+      |> Enum.reduce(cursor, fn envelope, cursor ->
         store(envelope.objects)
-        if envelope.date_added_last, do: save_cursor(envelope.date_added_last)
+        envelope.date_added_last || cursor
       end)
+      |> save_cursor()
+
+  Do not save it after every page. Objects of the next page can have the same date, and
+  would be skipped if the program stopped in between. After a failure, the next run gets
+  the same objects again, so storing an object twice has to be harmless.
 
   ## Telemetry
 

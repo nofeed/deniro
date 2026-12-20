@@ -38,17 +38,21 @@ page.objects
 
 `Deniro.discover/1` lists the API roots of a server. A client uses one of them.
 
-Streams fetch pages as they are needed, and raise `Deniro.Error` if a request fails. The
-`date_added_last` of a page is the cursor to continue from later:
+Streams fetch pages as they are needed, and raise `Deniro.Error` if a request fails. The last
+`date_added_last` is the cursor to continue from later:
 
 ```elixir
 client
 |> Deniro.stream_objects(collection_id, added_after: last_cursor, limit: 100)
-|> Enum.each(fn page ->
+|> Enum.reduce(last_cursor, fn page, cursor ->
   store(page.objects)
-  if page.date_added_last, do: save_cursor(page.date_added_last)
+  page.date_added_last || cursor
 end)
+|> save_cursor()
 ```
+
+Save it only once the stream ends: the next page can have objects with the same date, which a
+run that resumes from there would skip.
 
 ### Decoding objects
 
@@ -82,6 +86,8 @@ Not every server follows the specification. This is what the library does about 
 | `application/json`, `application/stix+json`, or no `version` in the media type | Accepted. |
 | TAXII 2.0 | An error, `:unsupported_taxii_version`. |
 | `X-TAXII-Date-Added-*` headers that are missing or not timestamps | The dates are `nil`. |
+| Redirects | An error, `:http_error` with the status. They could lead to plain HTTP, or take credentials to another host. |
+| `more` or `next` of the wrong type | An error, `:invalid_response`. |
 | API roots without a final slash, `max_content_length` as a string (MITRE ATT&CK) | Accepted, and kept as sent. |
 | A 500 for requests with `next` but no `limit` (medallion) | Nothing. Pass a `:limit`. |
 | `Retry-After` longer than a minute | An error, with the wait in `retry_after`. See `:max_retry_after`. |

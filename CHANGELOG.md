@@ -13,7 +13,8 @@ All notable changes to this project are documented here. The format is based on
 - Lazy streams of the pages of collections and manifests, which continue with `added_after` if the
   server sends no `next`, and stop if it repeats a page.
 - HTTP Basic, bearer token, API key header and mutual TLS authentication. Credentials are never
-  shown by `inspect/1`, and plain HTTP is refused except on the local computer.
+  shown by `inspect/1`, plain HTTP is refused except on the local computer, and
+  redirects are not followed.
 - A `:decoder` option to turn objects into something other than maps, with an error for each object
   that cannot be decoded.
 - Retries that respect `Retry-After`, up to a limit, and telemetry events.

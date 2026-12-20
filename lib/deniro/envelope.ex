@@ -7,7 +7,8 @@ defmodule Deniro.Envelope do
 
   `date_added_first` and `date_added_last` come from the `X-TAXII-Date-Added-*`
   headers, and are `nil` if the server did not send a valid timestamp.
-  `date_added_last` is the cursor to resume from later, with `:added_after`.
+  The `date_added_last` of the last page is the cursor to resume from later, with
+  `:added_after`.
   """
 
   alias Deniro.{Error, Resource}

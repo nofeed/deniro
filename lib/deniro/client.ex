@@ -36,8 +36,7 @@ defmodule Deniro.Client do
 
     * `{:basic, user, password}` - HTTP Basic, the scheme the specification requires
     * `{:bearer, token}` - a bearer token
-    * `{:header, name, value}` - an API key in a custom header. Redirects are not
-      followed, because the key would go along to other hosts
+    * `{:header, name, value}` - an API key in a custom header
     * `{:mtls, options}` - a client certificate, as `t::ssl.tls_client_option/0` options
       such as `:certfile` and `:keyfile`
   """
@@ -68,7 +67,8 @@ defmodule Deniro.Client do
     * `:max_retry_after` - the longest `Retry-After` to wait for, in milliseconds.
       A response that asks for more is an error, with the wait in `retry_after`.
       Defaults to 60 seconds
-    * `:req_options` - options for `Req.new/1`
+    * `:req_options` - options for `Req.new/1`, except `:redirect`. Redirects are never
+      followed: they are errors, with their `status`
 
   `Req` retries requests that fail in a way that may be temporary, 3 times by default. To
   change that, pass its `:max_retries`, `:retry_delay` or `:retry` in `:req_options`.
@@ -163,7 +163,7 @@ defmodule Deniro.Client do
     do: Req.merge(request, auth: {:bearer, token})
 
   defp authenticate(request, {:header, name, value}) when is_binary(name) and is_binary(value),
-    do: Req.merge(request, headers: [{name, value}], redirect: false)
+    do: Req.merge(request, headers: [{name, value}])
 
   defp authenticate(request, {:mtls, options}) when is_list(options) do
     connect_options =

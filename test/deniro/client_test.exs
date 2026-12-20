@@ -65,33 +65,22 @@ defmodule Deniro.ClientTest do
     end
   end
 
-  describe "redirects" do
-    setup do
-      test = self()
+  test "redirects are not followed, whatever the credentials and options" do
+    test = self()
 
-      Req.Test.stub(Server, fn
-        %{host: "example.com"} = conn ->
-          conn
-          |> Plug.Conn.put_resp_header("location", "https://evil.example.net/")
-          |> Plug.Conn.send_resp(302, "")
+    Req.Test.stub(Server, fn conn ->
+      send(test, {:requested, conn.host})
 
-        conn ->
-          send(test, {:redirected, Map.new(conn.req_headers)})
-          Server.respond(conn, 200, %{title: "T"})
-      end)
-    end
+      conn
+      |> Plug.Conn.put_resp_header("location", "http://evil.example.net/")
+      |> Plug.Conn.send_resp(302, "")
+    end)
 
-    test "do not take an Authorization header to another host" do
-      assert {:ok, _} = Deniro.discover(Server.client(auth: {:bearer, @secret}))
-      assert_received {:redirected, headers}
-      refute inspect(headers) =~ @secret
-    end
-
-    test "are not followed with an API key" do
-      client = Server.client(auth: {:header, "x-api-key", @secret})
-
+    for auth <- [nil, {:bearer, @secret}, {:header, "x-api-key", @secret}] do
+      client = Server.client(auth: auth, req_options: [redirect: true])
       assert {:error, %Deniro.Error{reason: :http_error, status: 302}} = Deniro.discover(client)
-      refute_received {:redirected, _headers}
+      assert_received {:requested, "example.com"}
+      refute_received {:requested, _host}
     end
   end
 

@@ -224,6 +224,20 @@ defmodule DeniroTest do
       end
     end
 
+    test "pages whose more or next has the wrong type" do
+      calls = [
+        &Deniro.get_objects(&1, "1"),
+        &Deniro.get_manifest(&1, "1"),
+        &Deniro.get_object_versions(&1, "1", "2")
+      ]
+
+      for {body, calls} <- [{%{more: "true"}, calls}, {%{next: %{}}, Enum.take(calls, 2)}],
+          call <- calls do
+        stub_body(body)
+        assert {:error, %Error{cause: {:expected, "page"}}} = call.(client())
+      end
+    end
+
     test "a required property that is null is missing" do
       status = "4.3-status" |> example() |> JSON.decode!()
       collection = %{"id" => "1", "title" => "T", "can_read" => true, "can_write" => true}

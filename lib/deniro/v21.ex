@@ -129,16 +129,24 @@ defmodule Deniro.V21 do
 
   defp get_page(client, segments, params, from_map) do
     with {:ok, map, response} <- get(client, segments, params),
-         {:ok, page} <- from_map.(map) do
+         {:ok, page} <- from_map.(map),
+         :ok <- check_paging(page) do
       {:ok,
        %{
          page
-         | more: page.more == true,
-           date_added_first: date_header(response, "x-taxii-date-added-first"),
+         | date_added_first: date_header(response, "x-taxii-date-added-first"),
            date_added_last: date_header(response, "x-taxii-date-added-last")
        }}
     end
   end
+
+  # A wrong type would end a stream early, or break its next request.
+  defp check_paging(%{more: more}) when not is_boolean(more), do: Resource.invalid("page")
+
+  defp check_paging(%{next: next}) when not is_binary(next) and next != nil,
+    do: Resource.invalid("page")
+
+  defp check_paging(_page), do: :ok
 
   defp get(client, segments, params \\ []),
     do: HTTP.get(client, Client.endpoint_url(client, segments), params)
