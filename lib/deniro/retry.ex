@@ -18,6 +18,9 @@ defmodule Deniro.Retry do
   def retry?(%Req.TransportError{reason: reason}, _max),
     do: reason in [:timeout, :econnrefused, :closed]
 
+  def retry?(%Req.HTTPError{protocol: :http2, reason: reason}, _max),
+    do: reason in [:unprocessed, :pool_not_available]
+
   def retry?(_exception, _max), do: false
 
   @doc "The wait a server asked for, in milliseconds."

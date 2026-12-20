@@ -155,6 +155,11 @@ defmodule Deniro.ErrorTest do
       end
     end
 
+    test "HTTP/2 requests that the server did not process" do
+      assert Deniro.Retry.retry?(%Req.HTTPError{protocol: :http2, reason: :unprocessed}, 0)
+      refute Deniro.Retry.retry?(%Req.HTTPError{protocol: :http2, reason: :other}, 0)
+    end
+
     test "are limited" do
       counter = flaky(100, &Server.respond(&1, 500, "{}"))
       assert {:error, %Error{reason: :server_error}} = Deniro.get_objects(fast(), "c")

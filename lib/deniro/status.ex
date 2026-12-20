@@ -40,14 +40,15 @@ defmodule Deniro.Status do
   @spec from_map(term()) :: {:ok, t()} | {:error, Error.t()}
   def from_map(
         %{
-          "id" => _,
-          "status" => _,
-          "total_count" => _,
-          "success_count" => _,
-          "failure_count" => _,
-          "pending_count" => _
+          "id" => id,
+          "status" => status,
+          "total_count" => total,
+          "success_count" => success,
+          "failure_count" => failure,
+          "pending_count" => pending
         } = map
-      ) do
+      )
+      when nil not in [id, status, total, success, failure, pending] do
     with {:ok, timestamp} <- Resource.decode_timestamp(map["request_timestamp"]),
          {:ok, successes} <- Resource.decode_list(map["successes"], &StatusDetails.from_map/1),
          {:ok, failures} <- Resource.decode_list(map["failures"], &StatusDetails.from_map/1),

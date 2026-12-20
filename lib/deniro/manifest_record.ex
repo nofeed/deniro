@@ -16,8 +16,8 @@ defmodule Deniro.ManifestRecord do
 
   @doc false
   @spec from_map(term()) :: {:ok, t()} | {:error, Error.t()}
-  def from_map(%{"id" => _, "date_added" => date_added, "version" => _} = map)
-      when is_binary(date_added) do
+  def from_map(%{"id" => id, "date_added" => date_added, "version" => version} = map)
+      when nil not in [id, version] and is_binary(date_added) do
     with {:ok, datetime} <- Resource.decode_timestamp(date_added),
          do: {:ok, %{Resource.build(__MODULE__, map) | date_added: datetime}}
   end

@@ -18,20 +18,29 @@ defmodule Deniro.Decoder do
   `errors` of the `Deniro.Envelope`. Exceptions are not rescued.
   """
 
+  alias Deniro.Envelope
+
   @type t :: module() | (map() -> {:ok, term()} | {:error, term()})
 
   @callback decode(object :: map()) :: {:ok, term()} | {:error, term()}
 
-  # Decodes a list of objects into those that could be decoded and the errors.
+  # Splits the objects of an envelope into those that could be decoded and the errors.
   @doc false
-  @spec decode_all([term()], t() | nil) :: {[term()], [Deniro.Envelope.error()]}
-  def decode_all(objects, decoder) do
+  @spec decode_envelope(Envelope.t(), t() | nil) :: Envelope.t()
+  def decode_envelope(%Envelope{objects: objects} = envelope, decoder) do
     results =
       for {object, index} <- Enum.with_index(objects) do
-        with {:error, reason} <- decode(object, decoder), do: {:error, {index, object, reason}}
+        case decode(object, decoder) do
+          {:ok, decoded} -> {:ok, decoded}
+          {:error, reason} -> {:error, {index, object, reason}}
+        end
       end
 
-    {for({:ok, decoded} <- results, do: decoded), for({:error, error} <- results, do: error)}
+    %{
+      envelope
+      | objects: for({:ok, decoded} <- results, do: decoded),
+        errors: for({:error, error} <- results, do: error)
+    }
   end
 
   defp decode(object, _decoder) when not is_map(object), do: {:error, :not_an_object}

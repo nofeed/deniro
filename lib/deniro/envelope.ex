@@ -37,7 +37,7 @@ defmodule Deniro.Envelope do
 
   @doc false
   @spec from_map(term()) :: {:ok, t()} | {:error, Error.t()}
-  def from_map(%{"objects" => objects}) when not is_list(objects),
+  def from_map(%{"objects" => objects}) when not is_list(objects) and objects != nil,
     do: Resource.invalid("envelope")
 
   def from_map(%{} = map), do: {:ok, Resource.build(__MODULE__, map)}

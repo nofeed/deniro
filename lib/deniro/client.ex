@@ -118,16 +118,19 @@ defmodule Deniro.Client do
 
   defp validate_url!(url) when is_binary(url) do
     case URI.new(url) do
-      {:ok, %URI{host: host, userinfo: nil} = uri} when host not in [nil, ""] ->
+      {:ok, %URI{host: host} = uri} when host not in [nil, ""] ->
         check_secure!(uri)
         url
 
       _ ->
-        raise ArgumentError, "expected :url to be an HTTPS URL without credentials"
+        raise ArgumentError, "expected :url to be an HTTPS URL"
     end
   end
 
   defp validate_url!(_url), do: raise(ArgumentError, "expected :url to be a string")
+
+  defp check_secure!(%URI{userinfo: info}) when info != nil,
+    do: raise(ArgumentError, "URLs cannot have credentials, pass them as :auth")
 
   defp check_secure!(%URI{scheme: "https"} = uri), do: uri
 

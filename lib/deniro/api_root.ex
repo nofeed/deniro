@@ -21,8 +21,9 @@ defmodule Deniro.ApiRoot do
 
   @doc false
   @spec from_map(term()) :: {:ok, t()} | {:error, Error.t()}
-  def from_map(%{"title" => _, "versions" => _, "max_content_length" => _} = map),
-    do: {:ok, Resource.build(__MODULE__, map)}
+  def from_map(%{"title" => title, "versions" => versions, "max_content_length" => max} = map)
+      when nil not in [title, versions, max],
+      do: {:ok, Resource.build(__MODULE__, map)}
 
   def from_map(_value), do: Resource.invalid("api-root")
 end

@@ -33,8 +33,8 @@ defmodule Deniro.Collection do
 
   @doc false
   @spec from_map(term()) :: {:ok, t()} | {:error, Error.t()}
-  def from_map(%{"id" => _, "title" => _, "can_read" => read, "can_write" => write} = map)
-      when is_boolean(read) and is_boolean(write),
+  def from_map(%{"id" => id, "title" => title, "can_read" => read, "can_write" => write} = map)
+      when nil not in [id, title] and is_boolean(read) and is_boolean(write),
       do: {:ok, Resource.build(__MODULE__, map)}
 
   def from_map(_value), do: Resource.invalid("collection")
