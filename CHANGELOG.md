@@ -6,6 +6,24 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-21
+
+No behaviour changes except two: error messages are shorter, and `Deniro.discover/1` checks its URL.
+
+### Fixed
+
+- `Exception.message/1` of a `Deniro.Error` shows the server's `title` and `description` with
+  control characters as spaces, and cuts each at 200 characters, so a server cannot forge or
+  flood log lines. The fields are kept as sent.
+- `Deniro.discover/1` checks the URL as other requests do, so after a struct update of `:url`
+  it does not send credentials over plain HTTP or with credentials in the URL. It raises
+  `ArgumentError`.
+
+### Added
+
+- Docs: memory per page as a multiple of its size, and how to use a proxy and a private
+  certificate authority.
+
 ## [0.2.0] - 2026-12-21
 
 Nothing changes without a decoder.
@@ -82,7 +100,8 @@ not valid, so the request is not retried.
   that cannot be decoded.
 - Retries that respect `Retry-After`, up to a limit, and telemetry events.
 
-[Unreleased]: https://github.com/nofeed/deniro/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/nofeed/deniro/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/nofeed/deniro/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/nofeed/deniro/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/nofeed/deniro/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/nofeed/deniro/releases/tag/v0.1.0

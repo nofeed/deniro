@@ -20,6 +20,8 @@ defmodule Deniro.Error do
   `status` is the HTTP status. `title`, `description`, `error_id`, `error_code`,
   `http_status`, `external_details` and `details` are the server's own error message
   (section 3.6.1), kept as sent: a server can use other types than the specification does.
+  `Exception.message/1` shows `title` and `description` on one line, with control
+  characters as spaces, and cuts each at 200 characters, because messages go into logs.
   `retry_after` is the wait the server asked for, in
   milliseconds. `cause` is the underlying term, such as a `Req.TransportError`.
 
@@ -79,10 +81,18 @@ defmodule Deniro.Error do
 
   @impl true
   def message(%__MODULE__{} = error) do
-    [describe(error), error.title, error.description]
+    [describe(error), server_text(error.title), server_text(error.description)]
     |> Enum.filter(&is_binary/1)
     |> Enum.join(": ")
   end
+
+  # The text of a server goes into logs, so it has to be one line, and not too long.
+  defp server_text(text) when is_binary(text) do
+    text = String.replace(text, ~r/[\x00-\x1F\x7F]/, " ")
+    if String.length(text) > 200, do: String.slice(text, 0, 200) <> "…", else: text
+  end
+
+  defp server_text(other), do: other
 
   @doc false
   @spec new(reason(), keyword()) :: {:error, t()}
