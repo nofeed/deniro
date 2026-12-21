@@ -66,6 +66,15 @@ defmodule Deniro.ErrorTest do
                "attacker [2J: " <> String.duplicate("é", 200) <> "…"
   end
 
+  test "shows no character that a terminal or a log viewer acts on" do
+    for code <- Enum.concat([0x80..0x9F, [0x2028, 0x2029]]) do
+      title = "a" <> <<code::utf8>> <> "b"
+      assert {:error, error} = request(404, %{title: title})
+      assert error.title == title
+      assert Exception.message(error) == "not found (HTTP 404): a b"
+    end
+  end
+
   test "does not need a valid message" do
     for body <- ["", "<html>", "[]", ~s({"title": {"a": 1}})] do
       assert {:error, error} = request(404, body)

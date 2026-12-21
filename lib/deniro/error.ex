@@ -21,7 +21,7 @@ defmodule Deniro.Error do
   `http_status`, `external_details` and `details` are the server's own error message
   (section 3.6.1), kept as sent: a server can use other types than the specification does.
   `Exception.message/1` shows `title` and `description` on one line, with control
-  characters as spaces, and cuts each at 200 characters, because messages go into logs.
+  characters and line separators as spaces, and cuts each at 200 characters, because messages go into logs.
   `retry_after` is the wait the server asked for, in
   milliseconds. `cause` is the underlying term, such as a `Req.TransportError`.
 
@@ -86,10 +86,15 @@ defmodule Deniro.Error do
     |> Enum.join(": ")
   end
 
+  # What terminals and log viewers act on, as bytes, so that text which is not valid
+  # UTF-8 is cleaned too.
+  @controls for code <- Enum.concat([0..0x1F, 0x7F..0x9F, [0x2028, 0x2029]]), do: <<code::utf8>>
+
   # The text of a server goes into logs, so it has to be one line, and not too long.
   defp server_text(text) when is_binary(text) do
-    text = String.replace(text, ~r/[\x00-\x1F\x7F]/, " ")
-    if String.length(text) > 200, do: String.slice(text, 0, 200) <> "…", else: text
+    {head, rest} = String.split_at(text, 200)
+    head = String.replace(head, @controls, " ")
+    if rest == "", do: head, else: head <> "…"
   end
 
   defp server_text(other), do: other
