@@ -412,6 +412,13 @@ defmodule Deniro.ErrorTest do
       end
     end
 
+    test "Retry-After seconds have no sign" do
+      for value <- ["+0", "-0", "+5"] do
+        assert Deniro.Retry.retry_after(%Req.Response{headers: %{"retry-after" => [value]}}) ==
+                 :invalid
+      end
+    end
+
     test "do not happen with several Retry-After headers" do
       Req.Test.stub(Server, fn conn ->
         conn = Plug.Conn.prepend_resp_headers(conn, [{"retry-after", "0"}, {"retry-after", "1"}])

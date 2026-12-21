@@ -102,10 +102,10 @@ defmodule Deniro.Retry do
     end
   end
 
+  # Delay-seconds are digits only: `Integer.parse/1` also takes a sign.
   defp parse(value) do
-    case Integer.parse(value) do
-      {seconds, ""} when seconds >= 0 -> {:ok, to_timeout(second: seconds)}
-      _ -> :invalid
-    end
+    if value =~ ~r/\A[0-9]+\z/,
+      do: {:ok, to_timeout(second: String.to_integer(value))},
+      else: :invalid
   end
 end
