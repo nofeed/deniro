@@ -7,6 +7,7 @@ defmodule Deniro.ApiRoot do
   """
 
   alias Deniro.{Error, Resource}
+  require Resource
 
   @enforce_keys [:title, :versions, :max_content_length]
   defstruct [:title, :description, :versions, :max_content_length, custom: %{}]
@@ -22,8 +23,11 @@ defmodule Deniro.ApiRoot do
   @doc false
   @spec from_map(term()) :: {:ok, t()} | {:error, Error.t()}
   def from_map(%{"title" => title, "versions" => versions, "max_content_length" => max} = map)
-      when nil not in [title, versions, max],
-      do: {:ok, Resource.build(__MODULE__, map)}
+      when nil not in [title, versions, max] do
+    if Resource.strings?(versions),
+      do: {:ok, Resource.build(map)},
+      else: Resource.invalid("api-root")
+  end
 
   def from_map(_value), do: Resource.invalid("api-root")
 end

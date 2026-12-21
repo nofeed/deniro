@@ -37,6 +37,27 @@ defmodule Deniro.Server do
     |> send_resp(status, body)
   end
 
+  @doc """
+  Listens on a free port, and sends `response` to the first request, in a linked process.
+
+  `Req.Test` has no connection, so this is for what happens on one. The client may close
+  it without a request.
+  """
+  def listen(response) do
+    {:ok, socket} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(socket)
+
+    spawn_link(fn ->
+      {:ok, connection} = :gen_tcp.accept(socket)
+
+      with {:ok, _request} <- :gen_tcp.recv(connection, 0),
+           :ok <- :gen_tcp.send(connection, response),
+           do: :gen_tcp.recv(connection, 0)
+    end)
+
+    "http://127.0.0.1:#{port}"
+  end
+
   @doc "The query parameters of a request."
   def query(conn), do: URI.decode_query(conn.query_string)
 

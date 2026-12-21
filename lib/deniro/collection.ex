@@ -7,6 +7,7 @@ defmodule Deniro.Collection do
   """
 
   alias Deniro.{Error, Resource}
+  require Resource
 
   @enforce_keys [:id, :title, :can_read, :can_write]
   defstruct [
@@ -34,8 +35,11 @@ defmodule Deniro.Collection do
   @doc false
   @spec from_map(term()) :: {:ok, t()} | {:error, Error.t()}
   def from_map(%{"id" => id, "title" => title, "can_read" => read, "can_write" => write} = map)
-      when nil not in [id, title] and is_boolean(read) and is_boolean(write),
-      do: {:ok, Resource.build(__MODULE__, map)}
+      when is_binary(id) and is_binary(title) and is_boolean(read) and is_boolean(write) do
+    if Resource.strings?(map["media_types"]),
+      do: {:ok, Resource.build(map)},
+      else: Resource.invalid("collection")
+  end
 
   def from_map(_value), do: Resource.invalid("collection")
 end

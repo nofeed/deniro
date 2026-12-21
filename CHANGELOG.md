@@ -6,6 +6,58 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-20
+
+**This patch release changes behaviour.** Code that worked with 0.1.0 can now fail, see Changed for
+the details:
+
+- API roots on another host than `:url` raise.
+- Responses are limited to 128 MB.
+- Credentials are validated.
+- The types of fields and arguments are checked more strictly.
+- Streams stop on pages that would never end.
+
+### Fixed
+
+- Credentials no longer appear in error messages, nor in `inspect/1` of the client's `request` or
+  with `structs: false`. A raw mutual TLS `:key` still does, so prefer `:keyfile`.
+- `Deniro.discover/1` requests `:url` itself if its path is a prefix and `/taxii2`, for servers
+  that have discovery under a path, such as ThreatConnect.
+- Streams stop with `:pagination_loop` if the server sends 10 pages in a row without objects, or a
+  date that is not later than the last one. They could be endless.
+- Streams take about as long as `get_objects/3` for the same page, and manifests are read in about
+  half the time.
+
+### Changed
+
+These can now fail where 0.1.0 did not:
+
+- An API root on another scheme, host or port than `:url` raises `ArgumentError`, because the
+  credentials would go there. Build a client for that host.
+  `Deniro.Client.new/1` checks this too, so a wrong `:api_root` fails before the first request.
+- Credentials with control characters, such as a newline at the end, or with whitespace around them
+  raise `ArgumentError`. So do header names that are not valid, and a Basic user with a colon.
+- Responses over 128 MB are an error, `:response_too_large`. See `:max_body_size`.
+- Resources with fields of the wrong type are an error, `:invalid_response`: `title`, `api_roots`
+  and `default` of a discovery, `versions` of an API root or an object, `id`, `status` and the counts
+  of a status, `id`, `title` and `media_types` of a collection, `id`, `version` and `media_type` of a
+  manifest record, and `next` of a last page.
+- These raise `ArgumentError`: identifiers that are not strings, a `:match` that is not a keyword
+  list, an unknown atom as `:version`, a `:decoder` that is not a function or a decoder module, a
+  decoder that returns something else than `{:ok, term}` or `{:error, reason}`, and a
+  `:max_retry_after` that is not a non-negative integer.
+- The new checks of streams, under Fixed.
+
+Also, responses are never compressed, whatever `:req_options` says, and a negative `Retry-After` is
+not valid, so the request is not retried.
+
+### Added
+
+- `Deniro.Client.put_api_root/2` sets the API root, with the same checks as a request.
+- `:max_body_size`, and the `:response_too_large` reason of `Deniro.Error`.
+- `:auth` takes a list, to combine mutual TLS with HTTP Basic, for example.
+- Telemetry events have the `host` in their metadata.
+
 ## [0.1.0] - 2026-12-20
 
 ### Added
@@ -21,5 +73,6 @@ All notable changes to this project are documented here. The format is based on
   that cannot be decoded.
 - Retries that respect `Retry-After`, up to a limit, and telemetry events.
 
-[Unreleased]: https://github.com/nofeed/deniro/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/nofeed/deniro/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/nofeed/deniro/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/nofeed/deniro/releases/tag/v0.1.0

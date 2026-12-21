@@ -6,6 +6,7 @@ defmodule Deniro.Manifest do
   """
 
   alias Deniro.{Error, ManifestRecord, Resource}
+  require Resource
 
   defstruct [
     :next,
@@ -28,8 +29,11 @@ defmodule Deniro.Manifest do
   @doc false
   @spec from_map(term()) :: {:ok, t()} | {:error, Error.t()}
   def from_map(%{} = map) do
-    with {:ok, records} <- Resource.decode_list(map["objects"], &ManifestRecord.from_map/1),
-         do: {:ok, %{Resource.build(__MODULE__, map) | objects: records}}
+    # Without the objects in `map`, those already decoded can be garbage collected.
+    {objects, map} = Map.pop(map, "objects")
+
+    with {:ok, records} <- Resource.decode_list(objects, &ManifestRecord.from_map/1),
+         do: {:ok, %{Resource.build(map) | objects: records}}
   end
 
   def from_map(_value), do: Resource.invalid("manifest")

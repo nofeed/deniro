@@ -6,6 +6,7 @@ defmodule Deniro.Status do
   """
 
   alias Deniro.{Error, Resource, StatusDetails}
+  require Resource
 
   @enforce_keys [:id, :status, :total_count, :success_count, :failure_count, :pending_count]
   defstruct [
@@ -36,6 +37,8 @@ defmodule Deniro.Status do
           custom: %{String.t() => term()}
         }
 
+  defguardp is_count(value) when is_integer(value) and value >= 0
+
   @doc false
   @spec from_map(term()) :: {:ok, t()} | {:error, Error.t()}
   def from_map(
@@ -48,12 +51,13 @@ defmodule Deniro.Status do
           "pending_count" => pending
         } = map
       )
-      when nil not in [id, status, total, success, failure, pending] do
+      when is_binary(id) and is_binary(status) and is_count(total) and is_count(success) and
+             is_count(failure) and is_count(pending) do
     with {:ok, timestamp} <- Resource.decode_timestamp(map["request_timestamp"]),
          {:ok, successes} <- Resource.decode_list(map["successes"], &StatusDetails.from_map/1),
          {:ok, failures} <- Resource.decode_list(map["failures"], &StatusDetails.from_map/1),
          {:ok, pendings} <- Resource.decode_list(map["pendings"], &StatusDetails.from_map/1) do
-      status = Resource.build(__MODULE__, map)
+      status = Resource.build(map)
 
       {:ok,
        %{

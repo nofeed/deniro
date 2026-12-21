@@ -2,6 +2,7 @@ defmodule Deniro.Timestamp do
   @moduledoc false
   # TAXII timestamps (section 2): RFC 3339, in UTC, with microseconds.
 
+  @doc "Parses a string. A `DateTime` is returned as it is."
   @spec parse(term()) :: {:ok, DateTime.t()} | :error
   def parse(value) when is_binary(value) do
     case DateTime.from_iso8601(value) do
@@ -10,6 +11,7 @@ defmodule Deniro.Timestamp do
     end
   end
 
+  def parse(%DateTime{} = datetime), do: {:ok, datetime}
   def parse(_value), do: :error
 
   @spec format(DateTime.t()) :: String.t()

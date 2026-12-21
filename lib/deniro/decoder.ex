@@ -15,7 +15,8 @@ defmodule Deniro.Decoder do
       end
 
   An object that the decoder rejects does not fail its page. It is listed in the
-  `errors` of the `Deniro.Envelope`. Exceptions are not rescued.
+  `errors` of the `Deniro.Envelope`. Exceptions are not rescued, and returning
+  anything else raises `ArgumentError`.
   """
 
   alias Deniro.Envelope
@@ -23,6 +24,23 @@ defmodule Deniro.Decoder do
   @type t :: module() | (map() -> {:ok, term()} | {:error, term()})
 
   @callback decode(object :: map()) :: {:ok, term()} | {:error, term()}
+
+  @doc false
+  @spec validate!(term()) :: t() | nil
+  def validate!(decoder) do
+    valid? =
+      is_nil(decoder) or is_function(decoder, 1) or
+        (is_atom(decoder) and Code.ensure_loaded?(decoder) and
+           function_exported?(decoder, :decode, 1))
+
+    if valid?,
+      do: decoder,
+      else:
+        raise(
+          ArgumentError,
+          "expected :decoder to be a function with one argument, or a module with decode/1"
+        )
+  end
 
   # Splits the objects of an envelope into those that could be decoded and the errors.
   @doc false
@@ -33,6 +51,7 @@ defmodule Deniro.Decoder do
         case decode(object, decoder) do
           {:ok, decoded} -> {:ok, decoded}
           {:error, reason} -> {:error, {index, object, reason}}
+          _ -> raise ArgumentError, "a decoder has to return {:ok, term} or {:error, reason}"
         end
       end
 

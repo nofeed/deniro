@@ -12,6 +12,7 @@ defmodule Deniro.Envelope do
   """
 
   alias Deniro.{Error, Resource}
+  require Resource
 
   defstruct [
     :next,
@@ -41,6 +42,6 @@ defmodule Deniro.Envelope do
   def from_map(%{"objects" => objects}) when not is_list(objects) and objects != nil,
     do: Resource.invalid("envelope")
 
-  def from_map(%{} = map), do: {:ok, Resource.build(__MODULE__, map)}
+  def from_map(%{} = map), do: {:ok, Resource.build(map)}
   def from_map(_value), do: Resource.invalid("envelope")
 end

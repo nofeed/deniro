@@ -8,22 +8,62 @@ defmodule Deniro.V21.HTTP do
   @doc "Gets a JSON object. Also returns the response, for its headers."
   @spec get(Client.t(), URI.t(), keyword()) ::
           {:ok, term(), Req.Response.t()} | {:error, Error.t()}
-  def get(%Client{request: request}, %URI{path: path} = url, params \\ []) do
+  def get(%Client{request: request, max_body_size: limit}, %URI{} = url, params \\ []) do
+    metadata = %{host: url.host, path: url.path}
+
     request =
       request
-      # A redirect could lead to plain HTTP, or take credentials to another host.
-      |> Req.merge(url: url, params: params, decode_body: false, redirect: false)
+      |> Req.merge(
+        url: url,
+        params: params,
+        into: &collect(&1, &2, limit),
+        decode_body: false,
+        # A small compressed body could decompress to more than the limit.
+        compressed: false,
+        # A redirect could lead to plain HTTP, or take credentials to another host.
+        redirect: false
+      )
       |> Req.Request.put_header("accept", MediaType.accept())
+      |> Req.Request.prepend_response_steps(deniro_body: &join_body/1)
 
-    :telemetry.span([:deniro, :request], %{path: path}, fn ->
+    :telemetry.span([:deniro, :request], metadata, fn ->
       result = Req.get(request)
-      {result, %{path: path, status: status(result)}}
+      {result, Map.put(metadata, :status, status(result))}
     end)
     |> handle()
   end
 
+  # Collects the body as a list to count its bytes against the limit, not for speed.
+  # An integer is always less than `:infinity`.
+  defp collect({:data, data}, {request, response}, limit) do
+    size = Req.Response.get_private(response, :deniro_size, 0) + byte_size(data)
+
+    if max(size, content_length(response)) > limit do
+      {:halt, {request, Req.Response.put_private(%{response | body: ""}, :deniro_limit, limit)}}
+    else
+      response = Req.Response.put_private(response, :deniro_size, size)
+      {:cont, {request, %{response | body: [response.body, data]}}}
+    end
+  end
+
+  defp content_length(response) do
+    with [value | _] <- Req.Response.get_header(response, "content-length"),
+         {length, ""} <- Integer.parse(value) do
+      length
+    else
+      _ -> 0
+    end
+  end
+
+  # Runs before the other response steps, which expect a binary.
+  defp join_body({request, response}),
+    do: {request, %{response | body: IO.iodata_to_binary(response.body)}}
+
   defp status({:ok, %Req.Response{status: status}}), do: status
   defp status({:error, _exception}), do: nil
+
+  defp handle({:ok, %Req.Response{private: %{deniro_limit: limit}, status: status}}),
+    do: Error.new(:response_too_large, status: status, cause: {:max_body_size, limit})
 
   defp handle({:ok, %Req.Response{status: 200, body: body} = response}) do
     with :ok <- check_media_type(response),
@@ -53,6 +93,14 @@ defmodule Deniro.V21.HTTP do
     do: refused(:server_error, response)
 
   defp handle({:ok, %Req.Response{} = response}), do: refused(:http_error, response)
+
+  # The value may be a credential that a step of the caller added.
+  defp handle({:error, %{reason: {:invalid_header_value, name, _value}} = exception}) do
+    Error.new(:transport,
+      cause: %{exception | reason: {:invalid_header_value, name, :redacted}}
+    )
+  end
+
   defp handle({:error, exception}), do: Error.new(:transport, cause: exception)
 
   defp check_media_type(%Req.Response{status: status} = response) do

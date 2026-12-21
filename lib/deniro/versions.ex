@@ -9,6 +9,7 @@ defmodule Deniro.Versions do
   """
 
   alias Deniro.{Error, Resource}
+  require Resource
 
   defstruct [:date_added_first, :date_added_last, more: false, versions: [], custom: %{}]
 
@@ -22,6 +23,11 @@ defmodule Deniro.Versions do
 
   @doc false
   @spec from_map(term()) :: {:ok, t()} | {:error, Error.t()}
-  def from_map(%{} = map), do: {:ok, Resource.build(__MODULE__, map)}
+  def from_map(%{} = map) do
+    if Resource.strings?(map["versions"]),
+      do: {:ok, Resource.build(map)},
+      else: Resource.invalid("versions")
+  end
+
   def from_map(_value), do: Resource.invalid("versions")
 end

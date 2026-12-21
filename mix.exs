@@ -1,7 +1,7 @@
 defmodule Deniro.MixProject do
   use Mix.Project
 
-  @version "0.1.0"
+  @version "0.1.1"
   @source_url "https://github.com/nofeed/deniro"
 
   def project do
@@ -55,9 +55,10 @@ defmodule Deniro.MixProject do
     [
       {:req, "~> 0.7.5"},
       {:telemetry, "~> 1.0"},
-      {:plug, "~> 1.0", only: :test},
+      {:plug, "~> 1.0", only: [:dev, :test]},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
+      {:benchee, "~> 1.5", only: :dev, runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false}
     ]
   end

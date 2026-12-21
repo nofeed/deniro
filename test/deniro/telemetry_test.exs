@@ -24,6 +24,7 @@ defmodule Deniro.TelemetryTest do
     assert_received {:start, _, %{path: ^path} = start}
     assert_received {:stop, %{duration: duration}, %{path: ^path, status: 404} = stop}
     assert is_integer(duration)
+    assert {start.host, stop.host} == {"example.com", "example.com"}
     refute inspect({start, stop}) =~ "s3cr3t"
   end
 
@@ -41,6 +42,7 @@ defmodule Deniro.TelemetryTest do
     end
 
     assert_received {:exception, %{duration: _}, %{path: "/taxii2/", kind: :error} = metadata}
+    assert metadata.host == "example.com"
     refute inspect(metadata) =~ "s3cr3t"
   end
 end
