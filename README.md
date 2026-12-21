@@ -16,7 +16,7 @@ Add `deniro` to the dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:deniro, "~> 0.3.0"}
+    {:deniro, "~> 0.3.1"}
   ]
 end
 ```
@@ -111,7 +111,7 @@ The [`stix`](https://hex.pm/packages/stix) library decodes objects to structs. I
 dependency of deniro, so add it to your own:
 
 ```elixir
-{:deniro, "~> 0.3.0"},
+{:deniro, "~> 0.3.1"},
 {:stix, "~> 0.3"}
 ```
 

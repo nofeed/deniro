@@ -76,9 +76,11 @@ defmodule Deniro.V21.HTTP do
   defp handle({:ok, %Req.Response{private: %{deniro_limit: limit}, status: status}}, _method),
     do: Error.new(:response_too_large, status: status, cause: {:max_body_size, limit})
 
-  # Adding objects is accepted with 202 (section 5.5).
+  # Adding objects is accepted with 202 (section 5.5), and deleting with 200 (section 5.7).
+  # Servers also send the other codes of success, which are accepted too.
   defp handle({:ok, %Req.Response{status: status} = response}, method)
-       when status == 200 or (status == 202 and method == :post),
+       when status == 200 or (status in [201, 202] and method == :post) or
+              (status in [202, 204] and method == :delete),
        do: {:ok, response}
 
   defp handle({:ok, %Req.Response{status: 403} = response}, method)

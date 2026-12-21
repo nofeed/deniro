@@ -6,10 +6,26 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-21
+
 ### Fixed
 
 - The message of `:request_too_large` for an object too large on its own said the limit was the
   API root's, also when it came from the `:max_content_length` option.
+- Error messages replace bytes that are not valid UTF-8 with U+FFFD, so a C1 control sent as a
+  single byte does not reach a log.
+- Error messages keep 200 code points of the server's text, not 200 graphemes, which could be
+  megabytes.
+- Error messages also replace the marks and controls of the direction of text (U+200E, U+200F,
+  U+202A to U+202E, U+2066 to U+2069), which can reorder what a log line shows.
+- `Deniro.await_status/3` does not make a retry whose wait would end after its timeout, whatever
+  sets the wait. Before, only `Retry-After` was checked. A server that keeps failing now ends the
+  wait at the timeout.
+- `Deniro.add_objects/4` with no objects returns `{:ok, []}` without fetching the API root.
+- `Deniro.add_objects/4` accepts 201 as well as 202, and `Deniro.delete_object/4` accepts 202 and
+  204 as well as 200. These were `:http_error` before.
+- An object that `JSON` cannot encode raises `ArgumentError` with its index in the list, instead
+  of `Protocol.UndefinedError`.
 
 ## [0.3.0] - 2026-12-21
 
@@ -134,7 +150,8 @@ not valid, so the request is not retried.
   that cannot be decoded.
 - Retries that respect `Retry-After`, up to a limit, and telemetry events.
 
-[Unreleased]: https://github.com/nofeed/deniro/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/nofeed/deniro/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/nofeed/deniro/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/nofeed/deniro/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/nofeed/deniro/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/nofeed/deniro/compare/v0.1.1...v0.2.0

@@ -311,8 +311,8 @@ defmodule Deniro do
     * `:max_interval` - the longest wait. Defaults to 30 seconds
 
   Each wait is between half and all of the interval, so that clients do not poll together.
-  A request that fails, after its retries, ends the wait with its error. A `Retry-After`
-  that ends after the timeout is not waited for.
+  A request that fails, after its retries, ends the wait with its error. A retry whose wait
+  would end after the timeout is not made.
   """
   @spec await_status(Client.t(), status_id :: String.t(), keyword()) :: result(Status.t())
   defdelegate await_status(client, status_id, options \\ []), to: V21

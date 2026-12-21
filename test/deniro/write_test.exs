@@ -181,6 +181,31 @@ defmodule Deniro.WriteTest do
       refute_received {:request, _, _, _, _, _}
     end
 
+    test "no objects, no request, even for the API root" do
+      answer([{202, @status}])
+      assert Deniro.add_objects(client(), "c", []) == {:ok, []}
+      refute_received {:request, _, _, _, _, _}
+    end
+
+    test "an object that JSON cannot encode raises, with its index" do
+      error =
+        assert_raise ArgumentError, fn ->
+          Deniro.add_objects(client(), "c", [object(1), %{"pid" => self()}],
+            max_content_length: 1000
+          )
+        end
+
+      assert error.message =~ "index 1"
+      refute error.message =~ "PID"
+    end
+
+    test "201 with a status is accepted" do
+      answer([{201, @status}])
+
+      assert {:ok, [%Status{}]} =
+               Deniro.add_objects(client(), "c", [object(1)], max_content_length: 1000)
+    end
+
     test "arguments that are not valid raise" do
       for {objects, options} <- [
             {"x", [max_content_length: 1000]},
@@ -302,6 +327,34 @@ defmodule Deniro.WriteTest do
       assert System.monotonic_time(:millisecond) - started < 1000
     end
 
+    test "does not retry past the timeout" do
+      answer([{500, %{}}])
+      started = System.monotonic_time(:millisecond)
+
+      # Without `retry_delay`, so that the first retry would wait about a second.
+      assert {:error, %Error{reason: :server_error}} =
+               Deniro.await_status(Server.client(), "s", timeout: 500)
+
+      assert System.monotonic_time(:millisecond) - started < 500
+      assert_received {:request, "GET", _, _, _, _}
+      refute_received {:request, "GET", _, _, _, _}
+    end
+
+    test "waits as the client chooses, if that ends before the timeout" do
+      answer([{500, %{}}, {200, @complete}])
+      client = Server.client(req_options: [retry_delay: fn 0 -> 0 end])
+      assert {:ok, %Status{status: "complete"}} = Deniro.await_status(client, "s")
+
+      answer([{500, %{}}])
+      client = Server.client(req_options: [retry: fn _request, _result -> {:delay, 10_000} end])
+      started = System.monotonic_time(:millisecond)
+
+      assert {:error, %Error{reason: :server_error}} =
+               Deniro.await_status(client, "s", timeout: 500)
+
+      assert System.monotonic_time(:millisecond) - started < 500
+    end
+
     test "options that are not valid raise" do
       for options <- [[timeout: 0], [interval: -1], [max_interval: 1.5], [limit: 1]] do
         assert_raise ArgumentError, fn -> Deniro.await_status(client(), "s", options) end
@@ -343,6 +396,13 @@ defmodule Deniro.WriteTest do
       end
 
       assert_raise Error, fn -> Deniro.delete_object!(client(), "c", "o") end
+    end
+
+    test "202 and 204 are accepted" do
+      for response <- [&Plug.Conn.send_resp(&1, 204, ""), {202, %{}}] do
+        answer([response])
+        assert :ok = Deniro.delete_object(client(), "c", "o")
+      end
     end
 
     test "is retried as a read is" do
