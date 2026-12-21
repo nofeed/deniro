@@ -27,6 +27,21 @@ All notable changes to this project are documented here. The format is based on
 - An object that `JSON` cannot encode raises `ArgumentError` with its index in the list, instead
   of `Protocol.UndefinedError`.
 
+### stix 0.4
+
+deniro's decoding does not change, and `stix` 0.3 still works. With `stix` 0.4 or later,
+`Deniro.Decoder.Stix` gives what `stix` gives:
+
+- `extension-definition` objects decode to `Stix.V21.ExtensionDefinition` instead of
+  `Stix.V21.Unsupported`.
+- The extensions of files (`archive-ext`, `ntfs-ext`, `pdf-ext`, `raster-image-ext`,
+  `windows-pebinary-ext`) are structs, such as `Stix.V21.File.PDFExt`, and are checked.
+- An object with an extension under an `extension-definition--` key without a valid
+  `extension_type` is rejected, so it goes to the envelope's `errors`.
+- From 0.4.1, objects of the custom types in `config :stix, custom_types:` decode to their own
+  structs, and `Stix.V21.decode/2` takes `:types` and `:extension_definitions`, as a function
+  decoder. The README shows how.
+
 ## [0.3.0] - 2026-12-21
 
 Reading does not change, except that error messages also clean C1 control characters and line
