@@ -16,7 +16,7 @@ Add `deniro` to the dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:deniro, "~> 0.3.1"}
+    {:deniro, "~> 0.4.0"}
   ]
 end
 ```
@@ -47,21 +47,46 @@ client = Deniro.Client.put_api_root(client, discovery.default)
 Decoding a page takes several times its size in memory, so pass a `:limit` for large collections.
 Responses over 128 MB are an error, see `:max_body_size`.
 
-Streams fetch pages as they are needed, and raise `Deniro.Error` if a request fails. The last
-`date_added_last` is the cursor to continue from later:
+Streams fetch pages as they are needed, and raise `Deniro.Error` if a request fails.
+`Deniro.cursor/1` of a page is the value to continue from later, safe to save after each page:
 
 ```elixir
 client
-|> Deniro.stream_objects(collection_id, added_after: last_cursor, limit: 100)
-|> Enum.reduce(last_cursor, fn page, cursor ->
+|> Deniro.stream_objects(collection_id, added_after: load_cursor(), limit: 100)
+|> Enum.each(fn page ->
   store(page.objects)
-  page.date_added_last || cursor
+  if cursor = Deniro.cursor(page), do: save_cursor(cursor)
 end)
-|> save_cursor()
 ```
 
-Save it only once the stream ends: the next page can have objects with the same date, which a
-run that resumes from there would skip.
+The cursor is a microsecond before the page's `date_added_last`, because the next page can have
+objects added at that same instant. Those come again when the stream resumes, so deduplicate by
+`id` and version (`modified`, or `version` in a manifest). Nothing is skipped.
+
+### Politeness
+
+Streams take these options, in milliseconds, also on the client as defaults:
+
+- `:page_interval` - the least time from the start of one page request to the start of the next,
+  waited in the caller's process. Waits for retries do not count.
+- `:max_retry_wait` - the most time a stream waits for retries, `Retry-After` and backoff
+  together. When the next wait would pass it, the stream raises `:retry_wait_exhausted`, with the
+  error of the last attempt.
+
+```elixir
+client = Deniro.Client.new(url: url, api_root: "/api1/", page_interval: 12_000)
+Deniro.stream_objects(client, collection_id, max_retry_wait: 60_000)
+```
+
+There is no limit shared between streams or processes: that needs state, which belongs to the
+caller. A request is retried 3 times by default; `:req_options` take `Req`'s `:max_retries`,
+`:retry_delay`, `:retry` (a function) and `:retry_log_level`, which deniro applies itself.
+
+### Telemetry
+
+Every request is a `[:deniro, :request]` span, with a `[:deniro, :request, :retry]` event before
+each retry (its `delay`, and the number of the `attempt` to come), and the count of `attempts` when
+it stops. `Deniro` lists the measurements and metadata.
 
 ### Decoding objects
 
@@ -111,7 +136,7 @@ The [`stix`](https://hex.pm/packages/stix) library decodes objects to structs. I
 dependency of deniro, so add it to your own:
 
 ```elixir
-{:deniro, "~> 0.3.1"},
+{:deniro, "~> 0.4.0"},
 {:stix, "~> 0.3"}
 ```
 
@@ -225,7 +250,7 @@ Not every server follows the specification. This is what the library does about 
 |---|---|
 | Discovery under a path, such as `/api/services/taxii/v2/taxii/taxii2` (ThreatConnect) | Requested as given if the path of `:url` is a prefix and `/taxii2`. A `/taxii2` without a prefix is requested as `/taxii2/`, because servers redirect it. |
 | API roots on another host | An `ArgumentError`, because the credentials would go there. Build a client for that host. |
-| `more` without `next` | Streams continue with `added_after`. Objects added at the same instant as the last one of a page can be skipped, which a larger `:limit` makes less likely. |
+| `more` without `next` | Streams continue with `added_after`. Objects added at the same instant as the last one of a page can be skipped, which a larger `:limit` makes less likely. Resuming from `Deniro.cursor/1` does not skip them. |
 | The same `next` for every page (medallion) | Accepted. Only a page that repeats is an error, `:pagination_loop`. |
 | Pages that would never end: 10 in a row without objects, or a date that is not later than the last | An error, `:pagination_loop`. |
 | `application/json`, `application/stix+json`, or no `version` in the media type | Accepted. |
@@ -238,7 +263,7 @@ Not every server follows the specification. This is what the library does about 
 | `Retry-After` longer than a minute | An error, with the wait in `retry_after`. See `:max_retry_after`. |
 
 MITRE's [public server](https://github.com/mitre-attack/attack-workbench-taxii-server/blob/main/docs/USAGE.md)
-allows 50 requests every 10 minutes.
+allows 50 requests every 10 minutes, so a `:page_interval` of 12 seconds keeps a stream within it.
 
 ## Versions
 
@@ -250,15 +275,15 @@ This is separate from the TAXII version, which is 2.1.
 Every release keeps these: no process state (the caller schedules and stores), `stix` stays
 optional, TAXII 2.1 is the target (2.0 only on demand), and secrets never leave the client.
 
-- **0.2, stix**: `Deniro.Decoder.Stix`.
-- **0.3, the write side**: `add_objects/4`, split into several requests when an envelope is over
+- **0.2, stix** (done): `Deniro.Decoder.Stix`.
+- **0.3, the write side** (done): `add_objects/4`, split into several requests when an envelope is over
   the API root's `max_content_length`; `await_status/3`, which polls with bounded backoff in the
   caller's process until the status is complete or a timeout; `delete_object/4`. `can_write` is
   checked first, with a clear error. A POST is retried only when it cannot have been processed:
   429, 503 with `Retry-After`, a refused connection, or an HTTP/2 request the server did not
   process. 413 and 422 get their own error reasons, a POST sends the TAXII content type, and
   telemetry has the `method`.
-- **0.4, politeness and resuming**: a `:page_interval` option for streams; `Retry-After` with a
+- **0.4, politeness and resuming** (done): a `:page_interval` option for streams; `Retry-After` with a
   cap per stream; a documented way to resume from `date_added_last`. No client-wide rate limiter:
   that needs shared state, which belongs to the caller. Telemetry counts the attempts of a
   request.
