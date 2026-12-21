@@ -113,6 +113,16 @@ defmodule Deniro.WriteTest do
       refute_received {:request, _, _, _, _, _}
     end
 
+    test "the message of an object too large names no source of the limit" do
+      objects = [object(1, 100)]
+      limit = envelope_size(objects) - 1
+
+      {:error, error} = Deniro.add_objects(client(), "c", objects, max_content_length: limit)
+
+      assert Exception.message(error) ==
+               ~s(the object "x-thing--1" is larger than max_content_length)
+    end
+
     test "a failed first envelope gives its own error, and the rest are not sent" do
       answer([{500, %{title: "Broken"}}])
       objects = [object(1), object(2)]

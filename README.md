@@ -4,8 +4,8 @@ A client for [TAXII 2.1](https://docs.oasis-open.org/cti/taxii/v2.1/taxii-v2.1.h
 Automated Exchange of Intelligence Information), the protocol that servers use to share cyber
 threat intelligence, for Elixir.
 
-It reads discovery, API roots, collections, objects, versions, manifests and status, and from
-version 0.3 it adds and deletes objects.
+It reads discovery, API roots, collections, objects, versions, manifests and status, and
+adds and deletes objects.
 
 Requires Elixir 1.20 or later.
 

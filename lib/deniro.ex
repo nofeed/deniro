@@ -276,8 +276,8 @@ defmodule Deniro do
   collection is its id, or a `Deniro.Collection`: one whose `can_write` is false is
   refused without a request, as `:not_writable`.
 
-  A request is at most the `max_content_length` of the API root, so the objects are split
-  into as many envelopes as needed, in order. Returns one `Deniro.Status` for each, which
+  A request is at most `max_content_length` bytes, so the objects are split into as many
+  envelopes as needed, in order. Returns one `Deniro.Status` for each, which
   `await_status/3` can follow until it is complete.
 
   Options:
