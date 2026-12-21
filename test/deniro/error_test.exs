@@ -51,6 +51,21 @@ defmodule Deniro.ErrorTest do
                "This error is caused when the application tries to access data..."
   end
 
+  test "shows the message of the server on one short line, and keeps it as sent" do
+    title = "Not found\n12:00:00.000 [error] admin password reset by attacker\e[2J"
+    description = String.duplicate("é", 5_000_000)
+    assert {:error, error} = request(404, %{title: title, description: description})
+    assert error.title == title and error.description == description
+
+    message = Exception.message(error)
+    assert byte_size(message) < 500
+    refute message =~ ~r/[\x00-\x1F\x7F]/
+
+    assert message ==
+             "not found (HTTP 404): Not found 12:00:00.000 [error] admin password reset by " <>
+               "attacker [2J: " <> String.duplicate("é", 200) <> "…"
+  end
+
   test "does not need a valid message" do
     for body <- ["", "<html>", "[]", ~s({"title": {"a": 1}})] do
       assert {:error, error} = request(404, body)

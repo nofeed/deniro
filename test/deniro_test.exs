@@ -552,6 +552,21 @@ defmodule DeniroTest do
       end
     end
 
+    test "discovery checks the URL, which a struct update can change" do
+      capture()
+
+      for {url, message} <- [
+            {"http://evil.example.net", ~r/needs HTTPS/},
+            {"https://user:s3cr3t@example.com", ~r/cannot have credentials/}
+          ] do
+        client = %{client(auth: {:bearer, "s3cr3t"}) | url: url}
+        error = assert_raise ArgumentError, message, fn -> Deniro.discover(client) end
+        refute Exception.message(error) =~ "s3cr3t"
+      end
+
+      refute_received {:request, _conn}
+    end
+
     test "the API root cannot be plain HTTP" do
       capture()
       client = %{client(auth: {:bearer, "s3cr3t"}) | api_root: "http://example.com/api1/"}

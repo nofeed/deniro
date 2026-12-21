@@ -82,7 +82,9 @@ defmodule Deniro.Client do
       A response that asks for more is an error, with the wait in `retry_after`.
       Defaults to 60 seconds
     * `:max_body_size` - the largest response body to accept, in bytes, or `:infinity`. A
-      larger one is an error, `:response_too_large`. Defaults to 128 MB (134,217,728 bytes)
+      larger one is an error, `:response_too_large`. Defaults to 128 MB (134,217,728 bytes).
+      Reading a page takes about 10 times its size in memory at its peak, and about 20 times
+      with `Deniro.Decoder.Stix`
     * `:req_options` - options for `Req.new/1`. These cannot be changed:
       * `:redirect` - redirects are never followed: they are errors, with their `status`
       * `:compressed` - responses are never compressed, because a small one could decompress
@@ -149,7 +151,7 @@ defmodule Deniro.Client do
   @doc false
   @spec discovery_url(t()) :: URI.t()
   def discovery_url(%__MODULE__{url: url}) do
-    uri = URI.parse(url)
+    uri = url |> URI.parse() |> check_secure!()
 
     # Some servers have it under a prefix, such as ThreatConnect, which has no final
     # slash. At the root of a host there is one, and servers redirect without it.

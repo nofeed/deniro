@@ -15,7 +15,7 @@ Add `deniro` to the dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:deniro, "~> 0.2.0"}
+    {:deniro, "~> 0.2.1"}
   ]
 end
 ```
@@ -89,7 +89,7 @@ The [`stix`](https://hex.pm/packages/stix) library decodes objects to structs. I
 dependency of deniro, so add it to your own:
 
 ```elixir
-{:deniro, "~> 0.2.0"},
+{:deniro, "~> 0.2.1"},
 {:stix, "~> 0.3"}
 ```
 
@@ -112,8 +112,10 @@ deniro parses a page with `JSON.decode/1`, which keeps the last value of a repea
 never sees a repeated key, which `Stix.decode/1` would refuse, and the object is decoded with the
 last value.
 
-Structs take more memory than maps, and decoding them takes longer. For a client that keeps
-memory low, set `:max_body_size`, for example to 16 MB (`16 * 1024 * 1024`). Measured with
+Structs take more memory than maps, and decoding them takes longer. Reading a page takes about 10
+times its size in memory at its peak, and about 20 times with `Deniro.Decoder.Stix`: with the
+default limit of 128 MB, that is about 1.3 GB and 2.7 GB. For a client that keeps memory low, set
+`:max_body_size`, for example to 16 MB (`16 * 1024 * 1024`). Measured with
 indicators of about 350 bytes each, median of 5 runs, on an Apple M2. The last column is the size
 of the objects when they are copied, for example sent to another process:
 
@@ -123,6 +125,41 @@ of the objects when they are copied, for example sent to another process:
 | 10,000 indicators, 3.5 MB | `Deniro.Decoder.Stix` | 181 ms | +42 MB | 12 MB |
 | 46,345 indicators, 16 MB | none | 180 ms | +106 MB | 44 MB |
 | 46,345 indicators, 16 MB | `Deniro.Decoder.Stix` | 941 ms | +203 MB | 59 MB |
+
+## Proxies and private certificates
+
+Both go to Req as `:req_options`. Through a proxy:
+
+```elixir
+Deniro.Client.new(
+  url: "https://taxii.example.com",
+  req_options: [connect_options: [proxy: {:http, "proxy.internal", 3128, []}]]
+)
+```
+
+With a private certificate authority:
+
+```elixir
+Deniro.Client.new(
+  url: "https://taxii.internal",
+  req_options: [connect_options: [transport_opts: [cacertfile: "/etc/ssl/internal-ca.pem"]]]
+)
+```
+
+Both, with a client certificate, whose options join the `transport_opts`:
+
+```elixir
+Deniro.Client.new(
+  url: "https://taxii.internal",
+  auth: {:mtls, certfile: "/etc/ssl/client.pem", keyfile: "/etc/ssl/client-key.pem"},
+  req_options: [
+    connect_options: [
+      proxy: {:http, "proxy.internal", 3128, []},
+      transport_opts: [cacertfile: "/etc/ssl/internal-ca.pem"]
+    ]
+  ]
+)
+```
 
 ## Servers in practice
 
@@ -161,18 +198,25 @@ optional, TAXII 2.1 is the target (2.0 only on demand), and secrets never leave 
 - **0.3, the write side**: `add_objects/4`, split into several requests when an envelope is over
   the API root's `max_content_length`; `await_status/3`, which polls with bounded backoff in the
   caller's process until the status is complete or a timeout; `delete_object/4`. `can_write` is
-  checked first, with a clear error.
+  checked first, with a clear error. A POST is retried only when it cannot have been processed:
+  429, 503 with `Retry-After`, a refused connection, or an HTTP/2 request the server did not
+  process. 413 and 422 get their own error reasons, a POST sends the TAXII content type, and
+  telemetry has the `method`.
 - **0.4, politeness and resuming**: a `:page_interval` option for streams; `Retry-After` with a
   cap per stream; a documented way to resume from `date_added_last`. No client-wide rate limiter:
-  that needs shared state, which belongs to the caller.
+  that needs shared state, which belongs to the caller. Telemetry counts the attempts of a
+  request.
 - **0.5, interoperability**: tests against more servers than medallion and MITRE, with each quirk
-  as a test; optionally, an object with a repeated key goes to `errors` when a decoder is given;
-  TAXII 2.0, read only, if a feed needs it.
+  as a test; strict JSON with the callbacks of `:json.decode/3`, so that an object with a repeated
+  key goes to `errors` when a decoder is given; TAXII 2.0, read only, if a feed needs it.
+- **0.6, large pages**: envelopes are parsed as they arrive, so the peak memory of a page follows
+  its objects rather than its size.
 - **0.9, release candidate**: the API is reviewed and frozen, anything deprecated is removed, a
   security pass, and fuzzing of the resource decoders.
-- **1.0, stable**: semantic versioning from here, with `stix` 1.0 once it is out.
+- **1.0, stable**: semantic versioning from here, with `{:stix, "~> 0.3 or ~> 1.0", optional: true}`,
+  so it does not wait for `stix` 1.0.
 
-A TAXII server is out of scope.
+A TAXII server is out of scope. DNS SRV discovery (section 3.9) is out of scope too: pass a URL.
 
 ## Development
 
