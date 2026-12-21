@@ -111,16 +111,19 @@ defmodule Deniro.V21 do
   @spec add_objects(Client.t(), Collection.t() | String.t(), [map()], keyword()) ::
           result([Status.t()])
   def add_objects(client, collection, objects, options) do
-    unless is_list(objects) and Enum.all?(objects, &is_map/1),
-      do: raise(ArgumentError, "expected objects to be a list of maps or structs")
-
+    sized = encode(objects)
     options = Options.validate!(options, [:max_content_length])
 
     with {:ok, collection_id} <- writable(collection),
+         [_ | _] <- sized,
          url = Client.endpoint_url(client, ["collections", collection_id, "objects"]),
          {:ok, limit} <- max_content_length(client, options[:max_content_length]),
-         {:ok, envelopes} <- split(objects, limit),
-         do: post(client, url, envelopes, [])
+         {:ok, envelopes} <- split(sized, limit) do
+      post(client, url, envelopes, [])
+    else
+      [] -> {:ok, []}
+      {:error, error} -> {:error, error}
+    end
   end
 
   @spec await_status(Client.t(), String.t(), keyword()) :: result(Status.t())
@@ -181,15 +184,30 @@ defmodule Deniro.V21 do
 
   defp server_limit(_limit), do: Resource.invalid("api-root")
 
+  # Each object as JSON, with its size.
+  defp encode(objects) do
+    unless is_list(objects) and Enum.all?(objects, &is_map/1),
+      do: raise(ArgumentError, "expected objects to be a list of maps or structs")
+
+    for {object, index} <- Enum.with_index(objects) do
+      json = encode_object(object, index)
+      {json, IO.iodata_length(json)}
+    end
+  end
+
+  # The object is left out of the message: it can hold anything.
+  defp encode_object(object, index) do
+    JSON.encode_to_iodata!(object)
+  rescue
+    _error in [Protocol.UndefinedError, ErlangError] ->
+      reraise ArgumentError,
+              "the object at index #{index} cannot be encoded as JSON",
+              __STACKTRACE__
+  end
+
   # Fills each envelope with as many objects as fit, in order. An object that is too
   # large on its own fails the call before anything is sent.
-  defp split(objects, limit) do
-    sized =
-      for object <- objects do
-        json = JSON.encode_to_iodata!(object)
-        {json, IO.iodata_length(json)}
-      end
-
+  defp split(sized, limit) do
     case Enum.find(sized, fn {_json, size} -> @envelope + size > limit end) do
       {json, _size} ->
         id = json |> IO.iodata_to_binary() |> JSON.decode!() |> Map.get("id")
@@ -256,26 +274,56 @@ defmodule Deniro.V21 do
     end
   end
 
-  # A poll does not retry after a `Retry-After` that ends past the deadline.
+  # A poll does not retry if the wait before the retry ends past the deadline. The wait
+  # is the one `Req` would choose, so it is chosen here and passed to `Req`.
   defp before(%Client{request: request} = client, deadline) do
     case Req.Request.get_option(request, :retry) do
       retry when is_function(retry, 2) ->
-        retry = fn request, result -> retry.(request, result) and in_time?(result, deadline) end
-        %{client | request: Req.merge(request, retry: retry)}
+        option = Req.Request.get_option(request, :retry_delay)
+        retry = &retry_in_time(retry.(&1, &2), &1, &2, option, deadline)
+        request = request |> Req.Request.drop_options([:retry_delay]) |> Req.merge(retry: retry)
+        %{client | request: request}
 
       _not_a_function ->
         client
     end
   end
 
-  defp in_time?(%Req.Response{} = response, deadline) do
-    case Retry.retry_after(response) do
-      {:ok, delay} -> System.monotonic_time(:millisecond) + delay <= deadline
-      _none -> true
+  defp retry_in_time(retry, request, result, option, deadline) do
+    delay =
+      case retry do
+        true -> retry_delay(request, result, option)
+        {:delay, delay} -> delay
+        _no -> nil
+      end
+
+    delay && System.monotonic_time(:millisecond) + delay <= deadline && {:delay, delay}
+  end
+
+  # As `Req` chooses it: the `:retry_delay` option, or else the `Retry-After` of a 429 or
+  # 503, or else 1, 2, 4 seconds and so on, less up to a tenth.
+  defp retry_delay(request, result, option) do
+    count = Req.Request.get_private(request, :req_retry_count, 0)
+
+    case {option, result} do
+      {delay, _result} when is_integer(delay) ->
+        delay
+
+      {delay, _result} when is_function(delay, 1) ->
+        delay.(count)
+
+      {nil, %Req.Response{status: status} = response} when status in [429, 503] ->
+        case Retry.retry_after(response) do
+          {:ok, delay} -> delay
+          _none -> backoff(count)
+        end
+
+      {nil, _result} ->
+        backoff(count)
     end
   end
 
-  defp in_time?(_exception, _deadline), do: true
+  defp backoff(count), do: trunc(Integer.pow(2, count) * 1000 * (1 - 0.1 * :rand.uniform()))
 
   defp get_decoded(client, options, fetch) do
     {decoder, options} = pop_decoder(client, options)

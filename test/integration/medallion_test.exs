@@ -93,7 +93,7 @@ defmodule Deniro.MedallionTest do
   end
 
   if Code.ensure_loaded?(Deniro.Decoder.Stix) do
-    # stix 0.3 has no module for course-of-action, so it decodes to Unsupported.
+    # stix has no module for course-of-action yet, so it decodes to Unsupported.
     test "stix decodes every object", %{client: client, objects: objects} do
       pages =
         client

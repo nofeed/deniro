@@ -100,18 +100,41 @@ defmodule Deniro.Error do
     |> Enum.join(": ")
   end
 
-  # What terminals and log viewers act on, as bytes, so that text which is not valid
-  # UTF-8 is cleaned too.
-  @controls for code <- Enum.concat([0..0x1F, 0x7F..0x9F, [0x2028, 0x2029]]), do: <<code::utf8>>
+  # What terminals and log viewers act on: C0, DEL, C1, the line separators U+2028 and
+  # U+2029, and the marks and controls of the direction of text.
+  @controls for code <-
+                  Enum.concat([
+                    0..0x1F,
+                    0x7F..0x9F,
+                    [0x200E, 0x200F, 0x2028, 0x2029],
+                    0x202A..0x202E,
+                    0x2066..0x2069
+                  ]),
+                do: <<code::utf8>>
 
-  # The text of a server goes into logs, so it has to be one line, and not too long.
+  # The text of a server goes into logs, so it has to be one line, and not too long. It
+  # keeps 200 code points, and bytes that are not valid UTF-8 become U+FFFD before the
+  # controls are replaced.
   defp server_text(text) when is_binary(text) do
-    {head, rest} = String.split_at(text, 200)
-    head = String.replace(head, @controls, " ")
-    if rest == "", do: head, else: head <> "…"
+    size = head_size(text, 200, 0)
+
+    head =
+      text |> binary_part(0, size) |> String.replace_invalid() |> String.replace(@controls, " ")
+
+    if size == byte_size(text), do: head, else: head <> "…"
   end
 
   defp server_text(other), do: other
+
+  # The bytes of the first `count` code points, where a byte that is not valid UTF-8 counts
+  # as one.
+  defp head_size(<<_::utf8, rest::binary>> = text, count, size) when count > 0,
+    do: head_size(rest, count - 1, size + byte_size(text) - byte_size(rest))
+
+  defp head_size(<<_byte, rest::binary>>, count, size) when count > 0,
+    do: head_size(rest, count - 1, size + 1)
+
+  defp head_size(_text, _count, size), do: size
 
   @doc false
   @spec new(reason(), keyword()) :: {:error, t()}

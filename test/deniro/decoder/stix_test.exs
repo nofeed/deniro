@@ -92,5 +92,96 @@ if Code.ensure_loaded?(Deniro.Decoder.Stix) do
       assert {:ok, %Versions{versions: ["2016-04-06T20:03:48.000Z"]}} =
                Deniro.get_object_versions(client, "c", "o")
     end
+
+    if Version.match?(to_string(Application.spec(:stix, :vsn)), ">= 0.4.1") do
+      describe "stix 0.4.1 and later" do
+        @definition_id "extension-definition--d83fce45-ef58-4c6c-a3f4-1fbc32e98c6e"
+        @definition %{
+          "type" => "extension-definition",
+          "spec_version" => "2.1",
+          "id" => @definition_id,
+          "created" => "2016-04-06T20:03:48.000Z",
+          "modified" => "2016-04-06T20:03:48.000Z",
+          "created_by_ref" => "identity--11b76a96-5d2b-45e0-8a5a-f6994f370731",
+          "name" => "Extension Foo",
+          "schema" => "https://www.example.com/schema-foo/v1/",
+          "version" => "1.0.0",
+          "extension_types" => ["property-extension"]
+        }
+
+        defp serve(objects) do
+          Req.Test.stub(Server, fn conn ->
+            if Server.query(conn)["match[type]"] == "extension-definition",
+              do: respond(conn, 200, %{objects: [@definition]}),
+              else: respond(conn, 200, %{objects: objects})
+          end)
+        end
+
+        defp extended(extension),
+          do: Map.put(@indicator, "extensions", %{@definition_id => extension})
+
+        test "decodes the extensions of a file to structs" do
+          file = %{
+            "type" => "file",
+            "spec_version" => "2.1",
+            "id" => "file--5a27d487-c542-5f97-a131-a8866b477b46",
+            "name" => "report.pdf",
+            "extensions" => %{"pdf-ext" => %{"version" => "1.7"}}
+          }
+
+          serve([file])
+          client = client(decoder: Deniro.Decoder.Stix)
+
+          assert {:ok, %Envelope{objects: [decoded], errors: []}} =
+                   Deniro.get_objects(client, "c")
+
+          assert %Stix.V21.File{extensions: %{"pdf-ext" => %Stix.V21.File.PDFExt{version: "1.7"}}} =
+                   decoded
+        end
+
+        test "an extension of a definition without extension_type is an error" do
+          object = extended(%{"rank" => 5})
+          serve([object, @address])
+          client = client(decoder: Deniro.Decoder.Stix)
+
+          assert {:ok, %Envelope{objects: [%IPv4Addr{}], errors: [{0, ^object, %Stix.Error{}}]}} =
+                   Deniro.get_objects(client, "c")
+        end
+
+        test "decodes with the extension definitions of the collection, fetched first" do
+          object = extended(%{"extension_type" => "toplevel-property-extension"})
+          serve([object, @address])
+          client = client([])
+          collection = "c"
+
+          # As in the README.
+          definitions =
+            client
+            |> Deniro.stream_objects(collection,
+              match: [type: "extension-definition"],
+              decoder: Deniro.Decoder.Stix
+            )
+            |> Enum.flat_map(& &1.objects)
+
+          assert [%Stix.V21.ExtensionDefinition{}] = definitions
+
+          assert [%Envelope{objects: [%IPv4Addr{}], errors: [{0, ^object, %Stix.Error{}}]}] =
+                   client
+                   |> Deniro.stream_objects(collection,
+                     decoder: &Stix.V21.decode(&1, extension_definitions: definitions)
+                   )
+                   |> Enum.to_list()
+        end
+
+        test "decodes a custom type given to a function decoder" do
+          widget = Map.put(@custom, "name", "Sprocket")
+          serve([widget])
+          client = client(decoder: &Stix.V21.decode(&1, types: [Deniro.Widget]))
+
+          assert {:ok, %Envelope{objects: [%Deniro.Widget{name: "Sprocket"}], errors: []}} =
+                   Deniro.get_objects(client, "c")
+        end
+      end
+    end
   end
 end

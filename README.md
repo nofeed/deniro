@@ -16,7 +16,7 @@ Add `deniro` to the dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:deniro, "~> 0.3.0"}
+    {:deniro, "~> 0.3.1"}
   ]
 end
 ```
@@ -111,7 +111,7 @@ The [`stix`](https://hex.pm/packages/stix) library decodes objects to structs. I
 dependency of deniro, so add it to your own:
 
 ```elixir
-{:deniro, "~> 0.3.0"},
+{:deniro, "~> 0.3.1"},
 {:stix, "~> 0.3"}
 ```
 
@@ -129,6 +129,40 @@ Types that `stix` does not model yet become `Stix.V21.Unsupported`. An object th
 is in `page.errors` as `{index, object, %Stix.Error{}}`, and the rest of the page is decoded.
 Deviations that `stix` accepts, such as terms outside a vocabulary, are not reported: call
 `Stix.V21.Vocabulary.non_suggested/1` on a struct to get them.
+
+With `stix` 0.4 or later:
+
+- `extension-definition` objects decode to `Stix.V21.ExtensionDefinition`, not `Unsupported`.
+- The extensions of files (`archive-ext`, `ntfs-ext`, `pdf-ext`, `raster-image-ext`,
+  `windows-pebinary-ext`) are structs, such as `Stix.V21.File.PDFExt`, and are checked.
+- An extension under an `extension-definition--` key needs a valid `extension_type`, or its object
+  goes to `page.errors`.
+- From 0.4.1, objects of custom types decode to their own structs. List the types in
+  `config :stix, custom_types: [MyApp.Widget]` for `Deniro.Decoder.Stix`.
+
+Options for one client or one call go to a function decoder (`stix` 0.4.1 or later):
+
+```elixir
+decoder: &Stix.V21.decode(&1, types: [MyApp.Widget], extension_definitions: definitions)
+```
+
+Objects are decoded one at a time, so a definition sent on a later page is not known for earlier
+objects. Fetch the extension definitions of a collection first, then decode with them:
+
+```elixir
+definitions =
+  client
+  |> Deniro.stream_objects(collection_id,
+    match: [type: "extension-definition"],
+    decoder: Deniro.Decoder.Stix
+  )
+  |> Enum.flat_map(& &1.objects)
+
+client
+|> Deniro.stream_objects(collection_id,
+  decoder: &Stix.V21.decode(&1, extension_definitions: definitions)
+)
+```
 
 deniro parses a page with `JSON.decode/1`, which keeps the last value of a repeated key. So `stix`
 never sees a repeated key, which `Stix.decode/1` would refuse, and the object is decoded with the

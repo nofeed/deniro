@@ -75,6 +75,27 @@ defmodule Deniro.ErrorTest do
     end
   end
 
+  test "shows no byte of a C1 control that is not valid UTF-8" do
+    # Not from a response, whose JSON has to be valid UTF-8.
+    error = %Error{reason: :not_found, status: 404, title: "a" <> <<0x9B>> <> "[2J"}
+    message = Exception.message(error)
+    assert String.valid?(message)
+    assert message == "not found (HTTP 404): a\uFFFD[2J"
+  end
+
+  test "keeps 200 code points of a long grapheme" do
+    title = "x" <> String.duplicate("\u0301", 1_000_000)
+    assert {:error, error} = request(404, %{title: title})
+    assert byte_size(Exception.message(error)) < 1024
+  end
+
+  test "shows no control of the direction of text" do
+    for code <- Enum.concat([[0x200E, 0x200F], 0x202A..0x202E, 0x2066..0x2069]) do
+      assert {:error, error} = request(404, %{title: "a" <> <<code::utf8>> <> "b"})
+      assert Exception.message(error) == "not found (HTTP 404): a b"
+    end
+  end
+
   test "202 is accepted only for adding objects" do
     assert {:error, %Error{reason: :http_error, status: 202}} = request(202, "{}")
   end
