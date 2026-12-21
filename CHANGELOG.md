@@ -16,6 +16,7 @@ All notable changes to this project are documented here. The format is based on
   single byte does not reach a log.
 - Error messages keep 200 code points of the server's text, not 200 graphemes, which could be
   megabytes.
+- Error messages cut the media type and the status that a server sent to 200 code points too.
 - Error messages also replace the marks and controls of the direction of text (U+200E, U+200F,
   U+202A to U+202E, U+2066 to U+2069), which can reorder what a log line shows.
 - `Deniro.await_status/3` does not make a retry whose wait would end after its timeout, whatever

@@ -112,29 +112,21 @@ defmodule Deniro.Error do
                   ]),
                 do: <<code::utf8>>
 
-  # The text of a server goes into logs, so it has to be one line, and not too long. It
-  # keeps 200 code points, and bytes that are not valid UTF-8 become U+FFFD before the
-  # controls are replaced.
+  # The text of a server goes into logs, so it has to be one line, and not too long. Bytes
+  # that are not valid UTF-8 become U+FFFD, then 200 code points are kept. Only the first
+  # 804 bytes are read: 201 code points take at most that many.
   defp server_text(text) when is_binary(text) do
-    size = head_size(text, 200, 0)
+    points =
+      text
+      |> binary_part(0, min(byte_size(text), 804))
+      |> String.replace_invalid()
+      |> String.codepoints()
 
-    head =
-      text |> binary_part(0, size) |> String.replace_invalid() |> String.replace(@controls, " ")
-
-    if size == byte_size(text), do: head, else: head <> "…"
+    head = points |> Enum.take(200) |> Enum.join() |> String.replace(@controls, " ")
+    if length(points) > 200, do: head <> "…", else: head
   end
 
   defp server_text(other), do: other
-
-  # The bytes of the first `count` code points, where a byte that is not valid UTF-8 counts
-  # as one.
-  defp head_size(<<_::utf8, rest::binary>> = text, count, size) when count > 0,
-    do: head_size(rest, count - 1, size + byte_size(text) - byte_size(rest))
-
-  defp head_size(<<_byte, rest::binary>>, count, size) when count > 0,
-    do: head_size(rest, count - 1, size + 1)
-
-  defp head_size(_text, _count, size), do: size
 
   @doc false
   @spec new(reason(), keyword()) :: {:error, t()}
@@ -165,10 +157,10 @@ defmodule Deniro.Error do
     do: "the response is not a valid #{resource}"
 
   defp describe(%{reason: :unsupported_taxii_version, cause: media_type}),
-    do: "only TAXII 2.1 is supported, the server sent #{inspect(media_type)}"
+    do: "only TAXII 2.1 is supported, the server sent #{inspect(server_text(media_type))}"
 
   defp describe(%{reason: :unexpected_media_type, cause: media_type}),
-    do: "expected a TAXII response, the server sent #{inspect(media_type)}"
+    do: "expected a TAXII response, the server sent #{inspect(server_text(media_type))}"
 
   defp describe(%{reason: :response_too_large, cause: {:max_body_size, limit}}),
     do: "the response is larger than :max_body_size, #{limit} bytes"
@@ -194,7 +186,9 @@ defmodule Deniro.Error do
     do: "an envelope failed after #{length(statuses)} were added: #{message(error)}"
 
   defp describe(%{reason: :timeout, cause: %{status: status}}),
-    do: "the status #{inspect(status.id)} is still #{inspect(status.status)}"
+    do:
+      "the status #{inspect(server_text(status.id))} is still " <>
+        inspect(server_text(status.status))
 
   defp describe(%{reason: reason, status: status}) do
     "#{reason |> Atom.to_string() |> String.replace("_", " ")} (HTTP #{status})"

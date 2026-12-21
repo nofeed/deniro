@@ -278,7 +278,8 @@ defmodule Deniro do
 
   A request is at most `max_content_length` bytes, so the objects are split into as many
   envelopes as needed, in order. Returns one `Deniro.Status` for each, which
-  `await_status/3` can follow until it is complete.
+  `await_status/3` can follow until it is complete, and `{:ok, []}` for no objects, without
+  a request. An object that `JSON` cannot encode raises `ArgumentError`, with its index.
 
   Options:
 
