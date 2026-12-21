@@ -57,6 +57,7 @@ defmodule Deniro.MixProject do
       {:telemetry, "~> 1.0"},
       {:stix, "~> 0.3 or ~> 1.0", optional: true},
       {:plug, "~> 1.0", only: [:dev, :test]},
+      {:stream_data, "~> 1.4", only: [:dev, :test]},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:benchee, "~> 1.5", only: :dev, runtime: false},
