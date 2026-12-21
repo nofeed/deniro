@@ -103,7 +103,12 @@ defmodule Deniro.PolitenessTest do
   end
 
   test "stream options that are not valid raise" do
-    for {name, value} <- [page_interval: -1, page_interval: :infinity, max_retry_wait: 1.5] do
+    for {name, value} <- [
+          page_interval: -1,
+          page_interval: :infinity,
+          max_retry_wait: 1.5,
+          max_retry_wait: "1"
+        ] do
       assert_raise ArgumentError, ~r/expected #{inspect(name)}/, fn -> client([{name, value}]) end
 
       assert_raise ArgumentError, ~r/expected #{inspect(name)}/, fn ->
@@ -120,7 +125,8 @@ defmodule Deniro.PolitenessTest do
             retry: fn _response -> true end,
             retry_delay: -5,
             retry_delay: fn -> 1 end,
-            max_retries: -1
+            max_retries: -1,
+            retry_log_level: :loud
           ] do
         assert_raise ArgumentError, ~r/expected #{inspect(name)} to be/, fn ->
           client(req_options: [{name, value}])

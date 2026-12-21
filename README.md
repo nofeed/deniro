@@ -61,7 +61,8 @@ end)
 
 The cursor is a microsecond before the page's `date_added_last`, because the next page can have
 objects added at that same instant. Those come again when the stream resumes, so deduplicate by
-`id` and version (`modified`, or `version` in a manifest). Nothing is skipped.
+`id` and version (`modified`, or `version` in a manifest). With a server that sends `more` without
+`next`, a stream can still skip objects within itself, see [Servers in practice](#servers-in-practice).
 
 ### Politeness
 
@@ -250,7 +251,7 @@ Not every server follows the specification. This is what the library does about 
 |---|---|
 | Discovery under a path, such as `/api/services/taxii/v2/taxii/taxii2` (ThreatConnect) | Requested as given if the path of `:url` is a prefix and `/taxii2`. A `/taxii2` without a prefix is requested as `/taxii2/`, because servers redirect it. |
 | API roots on another host | An `ArgumentError`, because the credentials would go there. Build a client for that host. |
-| `more` without `next` | Streams continue with `added_after`. Objects added at the same instant as the last one of a page can be skipped, which a larger `:limit` makes less likely. Resuming from `Deniro.cursor/1` does not skip them. |
+| `more` without `next` | Streams continue with `added_after`. Objects added at the same instant as the last one of a page can be skipped, which a larger `:limit` makes less likely. Saving `Deniro.cursor/1` does not bring them back. |
 | The same `next` for every page (medallion) | Accepted. Only a page that repeats is an error, `:pagination_loop`. |
 | Pages that would never end: 10 in a row without objects, or a date that is not later than the last | An error, `:pagination_loop`. |
 | `application/json`, `application/stix+json`, or no `version` in the media type | Accepted. |
@@ -263,7 +264,8 @@ Not every server follows the specification. This is what the library does about 
 | `Retry-After` longer than a minute | An error, with the wait in `retry_after`. See `:max_retry_after`. |
 
 MITRE's [public server](https://github.com/mitre-attack/attack-workbench-taxii-server/blob/main/docs/USAGE.md)
-allows 50 requests every 10 minutes, so a `:page_interval` of 12 seconds keeps a stream within it.
+allows 50 requests every 10 minutes. A `:page_interval` of 12 seconds spaces the pages of a stream
+at that rate, but retries and other calls count too.
 
 ## Versions
 

@@ -12,13 +12,19 @@ All notable changes to this project are documented here. The format is based on
 
 - deniro makes the retries of a request itself, instead of `Req`, so that it can count their waits.
   It applies the same options of `Req` in `:req_options`: `:max_retries`, `:retry_delay`, `:retry`
-  and `:retry_log_level`. These now raise `ArgumentError` when `Deniro.Client.new/1` is called:
-  the atoms of `:retry`, such as `:transient`, and a negative `:retry_delay` or `:max_retries`. A
-  `:retry` function may return `{:delay, milliseconds}` with `:retry_delay` set, which `Req`
-  refused. The log line of a retry names the status, or only the kind of exception.
+  and `:retry_log_level`. Values that deniro cannot apply now raise `ArgumentError` when
+  `Deniro.Client.new/1` is called: a `:retry` that is not a function of 2 arguments or `false`
+  (such as `:transient`), a `:retry_delay` that is not a non-negative integer or a function of 1
+  argument, a `:max_retries` that is not a non-negative integer, and a `:retry_log_level` that is
+  not a level of `Logger` or `false`. A `:retry` function may return `{:delay, milliseconds}` with
+  `:retry_delay` set, which `Req` refused. A `:retry` function no longer sees the private
+  `:req_retry_count` of `Req`, which stays 0. The log line of a retry names the status, or only
+  the kind of exception.
+- `telemetry` 1.3 or later is required, for the `attempts` measurement.
 - The cursor to save is `Deniro.cursor/1` of a page, after each page, instead of the last
-  `date_added_last` once the stream ends. Objects added at the instant of the cursor come again,
-  and are never skipped: deduplicate by `id` and version.
+  `date_added_last` once the stream ends. Objects added at the instant of the cursor come again
+  when the stream resumes: deduplicate by `id` and version. A stream from a server that sends
+  `more` without `next` can still skip objects within the stream itself, as before.
 - The `cause` of `:request_too_large` for an object too large on its own also has its `index` in
   the list.
 - A `Retry-After` with a sign, such as `+5`, is not valid, as RFC 9110 says. It was read as a

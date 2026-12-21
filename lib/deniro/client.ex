@@ -139,8 +139,8 @@ defmodule Deniro.Client do
       decoder: Decoder.validate!(options[:decoder]),
       request: options |> request() |> Auth.add(options[:auth]),
       max_body_size: options[:max_body_size],
-      page_interval: check_wait!(:page_interval, options[:page_interval]),
-      max_retry_wait: check_wait!(:max_retry_wait, options[:max_retry_wait])
+      page_interval: check_page_interval!(options[:page_interval]),
+      max_retry_wait: check_max_retry_wait!(options[:max_retry_wait])
     }
 
     if options[:api_root] == nil, do: client, else: put_api_root(client, options[:api_root])
@@ -166,15 +166,18 @@ defmodule Deniro.Client do
 
   # The options of streams, which they also take for one call.
   @doc false
-  @spec check_wait!(:page_interval | :max_retry_wait, term()) ::
-          non_neg_integer() | :infinity
-  def check_wait!(_name, value) when is_integer(value) and value >= 0, do: value
-  def check_wait!(:max_retry_wait, :infinity), do: :infinity
+  @spec check_page_interval!(term()) :: non_neg_integer()
+  def check_page_interval!(interval) when is_integer(interval) and interval >= 0, do: interval
 
-  def check_wait!(:page_interval, _value),
+  def check_page_interval!(_interval),
     do: raise(ArgumentError, "expected :page_interval to be a non-negative integer")
 
-  def check_wait!(:max_retry_wait, _value),
+  @doc false
+  @spec check_max_retry_wait!(term()) :: non_neg_integer() | :infinity
+  def check_max_retry_wait!(max) when (is_integer(max) and max >= 0) or max == :infinity,
+    do: max
+
+  def check_max_retry_wait!(_max),
     do: raise(ArgumentError, "expected :max_retry_wait to be a non-negative integer or :infinity")
 
   @doc false
@@ -274,7 +277,8 @@ defmodule Deniro.Client do
     for {name, expected} <- [
           retry: "a function of 2 arguments or false",
           retry_delay: "a non-negative integer or a function of 1 argument",
-          max_retries: "a non-negative integer"
+          max_retries: "a non-negative integer",
+          retry_log_level: "a level of Logger or false"
         ],
         Req.Request.fetch_option(request, name) != :error,
         not retry_option?(name, Req.Request.get_option(request, name)),
@@ -285,6 +289,7 @@ defmodule Deniro.Client do
 
   defp retry_option?(:retry, retry), do: retry == false or is_function(retry, 2)
   defp retry_option?(:max_retries, max), do: is_integer(max) and max >= 0
+  defp retry_option?(:retry_log_level, level), do: level == false or level in Logger.levels()
 
   defp retry_option?(:retry_delay, delay),
     do: (is_integer(delay) and delay >= 0) or is_function(delay, 1)

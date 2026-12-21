@@ -38,13 +38,11 @@ defmodule Deniro.V21.HTTP do
       |> Req.Request.put_header("accept", MediaType.taxii())
       |> Req.Request.prepend_response_steps(deniro_body: &join_body/1)
 
-    {result, exhausted} =
-      :telemetry.span([:deniro, :request], metadata, fn ->
-        {result, attempts, exhausted} = attempt(request, retries, metadata, 1)
-        {{result, exhausted}, %{attempts: attempts}, Map.put(metadata, :status, status(result))}
-      end)
-
-    result |> handle(method) |> exhausted(exhausted)
+    :telemetry.span([:deniro, :request], metadata, fn ->
+      {result, attempts, exhausted} = attempt(request, retries, metadata, 1)
+      outcome = result |> handle(method) |> exhausted(exhausted)
+      {outcome, %{attempts: attempts}, Map.put(metadata, :status, status(result))}
+    end)
   end
 
   @defaults %{max_retries: 3, retry_log_level: :warning}

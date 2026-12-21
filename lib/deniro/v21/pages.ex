@@ -22,10 +22,11 @@ defmodule Deniro.V21.Pages do
           (Client.t(), keyword() -> {:ok, {page(), binary()}} | {:error, Error.t()})
         ) :: Enumerable.t()
   def stream(client, options, fetch) do
-    {interval, options} = Keyword.pop(options, :page_interval, client.page_interval)
-    {max, options} = Keyword.pop(options, :max_retry_wait, client.max_retry_wait)
-    interval = Client.check_wait!(:page_interval, interval)
-    max = Client.check_wait!(:max_retry_wait, max)
+    # Only the values of the call are checked: the client's were when it was built.
+    {interval, options} = Keyword.pop(options, :page_interval)
+    {max, options} = Keyword.pop(options, :max_retry_wait)
+    interval = if interval, do: Client.check_page_interval!(interval), else: client.page_interval
+    max = if max, do: Client.check_max_retry_wait!(max), else: client.max_retry_wait
 
     Stream.resource(
       fn ->

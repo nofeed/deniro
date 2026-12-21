@@ -54,7 +54,7 @@ defmodule Deniro.MixProject do
   defp deps do
     [
       {:req, "~> 0.7.5"},
-      {:telemetry, "~> 1.0"},
+      {:telemetry, "~> 1.3"},
       {:stix, "~> 0.3 or ~> 1.0", optional: true},
       {:plug, "~> 1.0", only: [:dev, :test]},
       {:stream_data, "~> 1.4", only: [:dev, :test]},

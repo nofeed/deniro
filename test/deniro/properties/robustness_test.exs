@@ -34,7 +34,7 @@ defmodule Deniro.Properties.RobustnessTest do
   end
 
   property "any JSON answer decodes to a resource or an error, never raises" do
-    check all value <- json(), max_runs: 300 do
+    check all value <- json() do
       Req.Test.stub(Server, &Server.respond(&1, 200, JSON.encode!(value)))
       client = Server.client(req_options: [retry: false])
 

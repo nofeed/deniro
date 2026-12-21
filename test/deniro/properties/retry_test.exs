@@ -79,14 +79,58 @@ defmodule Deniro.Properties.RetryTest do
     Req.Response.new(status: status, headers: headers, body: "{}")
   end
 
-  property "a stream never waits for retries longer than :max_retry_wait" do
+  # What the roadmap retries for a GET, as a server's answers.
+  defp transient?({status, retry_after}) when status in [429, 503], do: retry_after != "soon"
+  defp transient?({status, _retry_after}), do: status in [408, 500, 502, 504]
+
+  defp transient?(%Req.TransportError{reason: reason}),
+    do: reason in [:timeout, :econnrefused, :closed]
+
+  defp transient?(%Req.HTTPError{reason: reason}),
+    do: reason in [:unprocessed, :pool_not_available]
+
+  # The four cases of the roadmap for a POST.
+  defp cannot_have_processed?({429, retry_after}), do: retry_after != "soon"
+  defp cannot_have_processed?({503, retry_after}), do: retry_after not in [nil, "soon"]
+  defp cannot_have_processed?(%Req.TransportError{reason: :econnrefused}), do: true
+  defp cannot_have_processed?(%Req.HTTPError{protocol: :http2, reason: :unprocessed}), do: true
+  defp cannot_have_processed?(_answer), do: false
+
+  # The waits a request makes for `failures` then a success, each of `delay`, and whether it
+  # stops because the next wait would pass `max`. Retry-After values are at most 90 s, over
+  # the default :max_retry_after of 60 s, so those over 60 are not retried.
+  defp expected_waits(failures, retry?, max_retries, delay, max) do
+    failures
+    |> Enum.with_index(1)
+    |> Enum.reduce_while({[], false}, fn {answer, attempt}, {waits, false} ->
+      cond do
+        not retry?.(answer) or too_long?(answer) or attempt > max_retries ->
+          {:halt, {waits, false}}
+
+        max != :infinity and Enum.sum(waits) + delay > max ->
+          {:halt, {waits, true}}
+
+        true ->
+          {:cont, {waits ++ [delay], false}}
+      end
+    end)
+  end
+
+  defp too_long?({status, retry_after})
+       when status in [429, 503] and retry_after not in [nil, "soon"],
+       do: String.to_integer(retry_after) > 60
+
+  defp too_long?(_answer), do: false
+
+  property "a stream waits for retries as long as :max_retry_wait allows, then gives up" do
     check all failures <- list_of(failure(), max_length: 8),
               max_retries <- integer(0..8),
+              delay <- integer(0..5_000),
               max <- one_of([integer(0..20_000), constant(:infinity)]) do
       client =
         client(answering(failures, {:ok, %{objects: []}}),
           max_retry_wait: max,
-          req_options: [max_retries: max_retries]
+          req_options: [max_retries: max_retries, retry_delay: delay]
         )
 
       result =
@@ -96,18 +140,21 @@ defmodule Deniro.Properties.RetryTest do
           error in Error -> error
         end
 
-      waits = FakeClock.sleeps()
-      assert length(waits) == length(served()) - 1
-      if max != :infinity, do: assert(Enum.sum(waits) <= max)
+      {waits, exhausted?} = expected_waits(failures, &transient?/1, max_retries, delay, max)
+      assert FakeClock.sleeps() == waits
+      assert length(served()) == length(waits) + 1
 
-      with %Error{reason: :retry_wait_exhausted, cause: cause} <- result do
+      if exhausted? do
+        assert %Error{reason: :retry_wait_exhausted, cause: cause} = result
         assert %{waited: waited, max: ^max, error: %Error{}} = cause
         assert waited == Enum.sum(waits)
+      else
+        refute match?(%Error{reason: :retry_wait_exhausted}, result)
       end
     end
   end
 
-  property "await_status/3 never waits past its timeout" do
+  property "await_status/3 never waits past its timeout, and times out at it" do
     check all answers <- list_of(one_of([failure(), constant({:ok, @pending})]), max_length: 10),
               timeout <- integer(1..30_000),
               interval <- integer(1..5_000),
@@ -115,31 +162,33 @@ defmodule Deniro.Properties.RetryTest do
       client =
         client(answering(answers, {:ok, @pending}), req_options: [max_retries: max_retries])
 
-      Deniro.await_status(client, "s", timeout: timeout, interval: interval)
+      result = Deniro.await_status(client, "s", timeout: timeout, interval: interval)
       assert FakeClock.now() <= timeout
+
+      if match?({:error, %Error{reason: :timeout}}, result),
+        do: assert(FakeClock.now() == timeout)
     end
   end
 
-  # The four cases of the roadmap, as a server's answers.
-  defp cannot_have_processed?({429, retry_after}),
-    do: retry_after in [nil | Enum.map(0..60, &Integer.to_string/1)]
-
-  defp cannot_have_processed?({503, retry_after}),
-    do: retry_after in Enum.map(0..60, &Integer.to_string/1)
-
-  defp cannot_have_processed?(%Req.TransportError{reason: :econnrefused}), do: true
-  defp cannot_have_processed?(%Req.HTTPError{protocol: :http2, reason: :unprocessed}), do: true
-  defp cannot_have_processed?(_answer), do: false
-
-  property "a POST is retried only when the server cannot have processed it" do
+  property "a POST is retried when, and only when, the server cannot have processed it" do
     check all failures <- list_of(failure(), max_length: 8),
               max_retries <- integer(0..8) do
       status = %{@pending | "status" => "complete", "pending_count" => 0, "success_count" => 1}
-      client = client(answering(failures, {:ok, status}), req_options: [max_retries: max_retries])
+
+      client =
+        client(answering(failures, {:ok, status}),
+          req_options: [max_retries: max_retries, retry_delay: 0]
+        )
+
       Deniro.add_objects(client, "c", [%{"id" => "x--1"}], max_content_length: 1000)
 
       for answer <- Enum.drop(served(), -1),
           do: assert(cannot_have_processed?(answer), inspect(answer))
+
+      {waits, false} =
+        expected_waits(failures, &cannot_have_processed?/1, max_retries, 0, :infinity)
+
+      assert length(served()) == length(waits) + 1
     end
   end
 
@@ -202,29 +251,21 @@ defmodule Deniro.Properties.RetryTest do
     end
   end
 
-  property "Retry-After never raises, and is delay-seconds, an HTTP-date, or not valid" do
+  # HTTP-dates have the next property: a random value is never one.
+  property "Retry-After never raises, and is delay-seconds or not valid" do
     check all value <-
                 one_of([
                   binary(),
                   string(:printable),
                   map(integer(0..100_000), &"#{&1}"),
                   map(integer(0..100_000), &"+#{&1}"),
-                  map(integer(0..100_000), &"-#{&1}"),
-                  http_date()
+                  map(integer(0..100_000), &"-#{&1}")
                 ]) do
       result = Retry.retry_after(%Req.Response{headers: %{"retry-after" => [value]}})
 
-      cond do
-        value =~ ~r/\A[0-9]+\z/ ->
-          assert result == {:ok, String.to_integer(value) * 1000}
-
-        String.ends_with?(value, " GMT") ->
-          assert result == :none or match?({:ok, delay} when delay >= 0, result) or
-                   result == :invalid
-
-        true ->
-          assert result == :invalid, "#{inspect(value)} gave #{inspect(result)}"
-      end
+      if value =~ ~r/\A[0-9]+\z/,
+        do: assert(result == {:ok, String.to_integer(value) * 1000}),
+        else: assert(result == :invalid, "#{inspect(value)} gave #{inspect(result)}")
     end
   end
 
@@ -246,13 +287,5 @@ defmodule Deniro.Properties.RetryTest do
           assert result == :none or match?({:ok, _delay}, result)
       end
     end
-  end
-
-  defp http_date do
-    map(integer(-100_000_000..100_000_000), fn seconds ->
-      DateTime.utc_now()
-      |> DateTime.add(seconds)
-      |> Calendar.strftime("%a, %d %b %Y %H:%M:%S GMT")
-    end)
   end
 end

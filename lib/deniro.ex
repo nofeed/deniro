@@ -55,8 +55,11 @@ defmodule Deniro do
   The cursor is a microsecond before the `date_added_last` of the page, because the next
   page can have objects added at that same instant. So the objects of that instant come
   again: deduplicate by `id` and version, the `modified` of an object or the `version` of
-  a manifest record. Nothing is skipped. A server with coarser dates than microseconds
-  repeats more.
+  a manifest record. A server with coarser dates than microseconds repeats more.
+
+  A server that sends `more` without `next` is followed with `added_after`, which can skip
+  objects within the stream itself (see `stream_objects/3`). The cursor does not bring those
+  back.
 
   ## Telemetry
 
