@@ -6,6 +6,35 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-21
+
+Reading does not change, except that error messages also clean C1 control characters and line
+separators.
+
+### Added
+
+- `Deniro.add_objects/4` adds objects, maps or `stix` structs, to a collection. It splits them into
+  envelopes of at most the API root's `max_content_length`, or the `:max_content_length` option,
+  and returns a `Deniro.Status` for each.
+- `Deniro.await_status/3` gets a status until it is complete, with a timeout (2 minutes), and waits
+  that double from 1 second up to 30 seconds, with jitter.
+- `Deniro.delete_object/4` deletes an object, or the versions that `match` selects.
+- `!` variants of the three.
+- Error reasons: `:not_writable`, for a collection whose `can_write` is false or a write refused
+  with 403; `:request_too_large`, for 413 or an object larger than the limit on its own;
+  `:unprocessable`, for 422; `:partial_write`, when an envelope fails after others were added; and
+  `:timeout`, from `Deniro.await_status/3`.
+- Telemetry metadata has the `method`.
+
+### Changed
+
+- A POST is retried only when the server cannot have processed it: 429, 503 with `Retry-After`, a
+  refused connection, or an HTTP/2 request the server did not process. Other requests are retried
+  as before.
+- `Exception.message/1` of a `Deniro.Error` also replaces C1 control characters (U+0080 to U+009F)
+  and the line separators U+2028 and U+2029 in the server's text.
+- `stix` is allowed up to 1.x: `~> 0.3 or ~> 1.0`.
+
 ## [0.2.1] - 2026-12-21
 
 No behaviour changes except two: error messages are shorter, and `Deniro.discover/1` checks its URL.
@@ -100,7 +129,8 @@ not valid, so the request is not retried.
   that cannot be decoded.
 - Retries that respect `Retry-After`, up to a limit, and telemetry events.
 
-[Unreleased]: https://github.com/nofeed/deniro/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/nofeed/deniro/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/nofeed/deniro/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/nofeed/deniro/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/nofeed/deniro/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/nofeed/deniro/compare/v0.1.0...v0.1.1

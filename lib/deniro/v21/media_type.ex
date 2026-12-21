@@ -2,10 +2,11 @@ defmodule Deniro.V21.MediaType do
   @moduledoc false
   # Section 1.6.8, and the variants that servers send.
 
-  @accept "application/taxii+json;version=2.1"
+  @taxii "application/taxii+json;version=2.1"
 
-  @spec accept() :: String.t()
-  def accept, do: @accept
+  @doc "The media type of requests, and of the responses they accept."
+  @spec taxii() :: String.t()
+  def taxii, do: @taxii
 
   @spec check(String.t() | nil) ::
           :ok | {:error, :unsupported_taxii_version | :unexpected_media_type}

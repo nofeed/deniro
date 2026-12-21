@@ -233,7 +233,10 @@ defmodule Deniro.Client do
     Req.new(
       [
         user_agent: @user_agent,
-        retry: fn _request, result -> Retry.retry?(result, max_retry_after) end
+        retry: fn
+          %{method: :post}, result -> Retry.retry_post?(result, max_retry_after)
+          _request, result -> Retry.retry?(result, max_retry_after)
+        end
       ],
       options[:req_options]
     )

@@ -27,6 +27,21 @@ defmodule Deniro.Retry do
 
   def retry?(_exception, _max), do: false
 
+  @doc """
+  Whether to retry a POST: only if the server cannot have processed it, because
+  objects would otherwise be added twice.
+  """
+  @spec retry_post?(Req.Response.t() | Exception.t(), non_neg_integer()) :: boolean()
+  def retry_post?(%Req.Response{status: 429} = response, max_retry_after),
+    do: retry?(response, max_retry_after)
+
+  def retry_post?(%Req.Response{status: 503} = response, max_retry_after),
+    do: match?({:ok, delay} when delay <= max_retry_after, retry_after(response))
+
+  def retry_post?(%Req.TransportError{reason: :econnrefused}, _max), do: true
+  def retry_post?(%Req.HTTPError{protocol: :http2, reason: :unprocessed}, _max), do: true
+  def retry_post?(_result, _max), do: false
+
   @doc "The wait a server asked for, in milliseconds. There is none if it is over."
   @spec retry_after(Req.Response.t()) :: {:ok, non_neg_integer()} | :none | :invalid
   def retry_after(response) do

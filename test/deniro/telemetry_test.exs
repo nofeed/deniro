@@ -28,6 +28,18 @@ defmodule Deniro.TelemetryTest do
     refute inspect({start, stop}) =~ "s3cr3t"
   end
 
+  test "reports the method" do
+    Req.Test.stub(Server, &Server.respond(&1, 404, "{}"))
+    Deniro.get_objects(client(), "c")
+    Deniro.add_objects(client(), "c", [%{}], max_content_length: 100)
+    Deniro.delete_object(client(), "c", "o")
+
+    for method <- [:get, :post, :delete] do
+      assert_received {:start, _, %{method: ^method}}
+      assert_received {:stop, _, %{method: ^method, status: 404}}
+    end
+  end
+
   test "has no status without a response" do
     Req.Test.stub(Server, &Req.Test.transport_error(&1, :nxdomain))
     Deniro.discover(client())
