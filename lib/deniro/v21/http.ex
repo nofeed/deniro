@@ -50,14 +50,15 @@ defmodule Deniro.V21.HTTP do
   @defaults %{max_retries: 3, retry_log_level: :warning}
   defp option(request, name), do: Req.Request.get_option(request, name, @defaults[name])
 
+  # `result` is what `Req.request/1` returns, `answer` the response or exception in it.
   defp attempt(request, retries, metadata, attempt) do
-    {_ok_or_error, result} = response = Req.request(request)
+    {_ok_or_error, answer} = result = Req.request(request)
 
-    case retry(request, retries, result, attempt) do
+    case retry(request, retries, answer, attempt) do
       {:retry, delay} ->
-        event = Map.merge(metadata, %{attempt: attempt + 1, status: status(response)})
+        event = Map.merge(metadata, %{attempt: attempt + 1, status: status(result)})
         :telemetry.execute([:deniro, :request, :retry], %{delay: delay}, event)
-        log_retry(retries, result, delay, attempt)
+        log_retry(retries, answer, delay, attempt)
         Clock.sleep(request, delay)
 
         with {counter, _max} <- Req.Request.get_private(request, :deniro_waits),
@@ -66,16 +67,16 @@ defmodule Deniro.V21.HTTP do
         attempt(request, retries, metadata, attempt + 1)
 
       {:stop, exhausted} ->
-        {response, attempt, exhausted}
+        {result, attempt, exhausted}
     end
   end
 
   # A retry has to be wanted, be one of `:max_retries`, end before the deadline of
   # `Deniro.await_status/3`, and fit in the `:max_retry_wait` of a stream.
-  defp retry(request, retries, result, attempt) do
-    with retry when retry not in [false, nil] <- retries.retry && retries.retry.(request, result),
+  defp retry(request, retries, answer, attempt) do
+    with retry when retry not in [false, nil] <- retries.retry && retries.retry.(request, answer),
          true <- attempt <= retries.max_retries,
-         delay = delay(retry, retries.retry_delay, result, attempt - 1),
+         delay = delay(retry, retries.retry_delay, answer, attempt - 1),
          true <- in_time?(request, delay) do
       with {counter, max} <- Req.Request.get_private(request, :deniro_waits),
            waited = :counters.get(counter, 1),
@@ -87,12 +88,12 @@ defmodule Deniro.V21.HTTP do
     end
   end
 
-  defp delay(true, option, result, count), do: Retry.delay(option, result, count)
+  defp delay(true, option, answer, count), do: Retry.delay(option, answer, count)
 
-  defp delay({:delay, delay}, _option, _result, _count) when is_integer(delay) and delay >= 0,
+  defp delay({:delay, delay}, _option, _answer, _count) when is_integer(delay) and delay >= 0,
     do: delay
 
-  defp delay(other, _option, _result, _count) do
+  defp delay(other, _option, _answer, _count) do
     raise ArgumentError,
           "expected the :retry function to return a boolean or {:delay, milliseconds}, " <>
             "got: #{inspect(other)}"
@@ -106,16 +107,17 @@ defmodule Deniro.V21.HTTP do
   end
 
   # Only the status or the kind of exception: the reason of one can hold a credential.
-  defp log_retry(%{retry_log_level: false}, _result, _delay, _attempt), do: :ok
+  defp log_retry(%{retry_log_level: false}, _answer, _delay, _attempt), do: :ok
 
-  defp log_retry(%{retry_log_level: level, max_retries: max}, result, delay, attempt) do
+  defp log_retry(%{retry_log_level: level, max_retries: max}, answer, delay, attempt) do
     got =
-      case result do
+      case answer do
         %Req.Response{status: status} -> "response with status #{status}"
         %{__struct__: module} -> "exception #{inspect(module)}"
       end
 
-    left = if max - attempt == 1, do: "1 attempt", else: "#{max - attempt} attempts"
+    # As `Req` counts them: with the one to come.
+    left = if max - attempt == 0, do: "1 attempt", else: "#{max - attempt + 1} attempts"
     Logger.log(level, "retry: got #{got}, will retry in #{delay}ms, #{left} left")
   end
 

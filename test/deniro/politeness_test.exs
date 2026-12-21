@@ -153,6 +153,25 @@ defmodule Deniro.PolitenessTest do
       end
     end
 
+    test "the log of a retry names the status, or only the kind of exception" do
+      Req.Test.stub(Server, &Req.Test.transport_error(&1, :econnrefused))
+      client = client(auth: {:bearer, "s3cr3t"}, req_options: [retry_log_level: :warning])
+
+      log = ExUnit.CaptureLog.capture_log(fn -> Deniro.get_objects(client, "c") end)
+
+      # The backoff is 1, 2 and 4 seconds, less up to a tenth.
+      assert log =~
+               ~r/retry: got exception Req.TransportError, will retry in \d+ms, 3 attempts left/
+
+      assert log =~ ~r/will retry in \d+ms, 2 attempts left/
+      assert log =~ ~r/will retry in \d+ms, 1 attempt left/
+      refute log =~ "s3cr3t"
+
+      serve(1)
+      log = ExUnit.CaptureLog.capture_log(fn -> Deniro.get_objects(client, "c") end)
+      assert log =~ "retry: got response with status 503, will retry in 1000ms, 3 attempts left"
+    end
+
     test "waits follow the retry count: :retry_delay gets 0, 1, 2" do
       serve(3)
       client = client(req_options: [retry_delay: &(&1 * 10)])
