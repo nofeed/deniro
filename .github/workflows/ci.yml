@@ -12,6 +12,9 @@ jobs:
   check:
     name: check (stix ${{ matrix.stix }})
     runs-on: ubuntu-latest
+    env:
+      # More runs of each property than the default of local runs.
+      PROPERTY_RUNS: 300
     strategy:
       fail-fast: false
       matrix:
