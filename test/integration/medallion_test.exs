@@ -92,6 +92,23 @@ defmodule Deniro.MedallionTest do
     end
   end
 
+  if Code.ensure_loaded?(Deniro.Decoder.Stix) do
+    # stix 0.3 has no module for course-of-action, so it decodes to Unsupported.
+    test "stix decodes every object", %{client: client, objects: objects} do
+      pages =
+        client
+        |> Deniro.stream_objects(@collection, limit: @no_limit, decoder: Deniro.Decoder.Stix)
+        |> Enum.to_list()
+
+      assert Enum.flat_map(pages, & &1.errors) == []
+      decoded = Enum.flat_map(pages, & &1.objects)
+      assert decoded |> Enum.map(& &1.id) |> Enum.sort() == ids(objects)
+
+      assert for(%Stix.V21.Unsupported{type: type} <- decoded, uniq: true, do: type) ==
+               ["course-of-action"]
+    end
+  end
+
   test "refuses", %{client: client} do
     assert {:error, %Error{reason: :unauthorized}} = Deniro.discover(client(nil))
     assert {:error, %Error{reason: :not_found, title: title}} = Deniro.get_collection(client, "x")

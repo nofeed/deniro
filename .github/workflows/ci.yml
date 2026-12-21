@@ -10,7 +10,14 @@ permissions:
 
 jobs:
   check:
+    name: check (stix ${{ matrix.stix }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # newest: every check, with the newest stix. none: deniro without its optional
+        # dependency. 0.3.0: the adapter with the oldest stix it allows.
+        stix: [newest, none, 0.3.0]
     steps:
       - uses: actions/checkout@v5
       - uses: cachix/install-nix-action@v31
@@ -25,14 +32,34 @@ jobs:
             deps
             _build
             priv/plts
-          key: ${{ runner.os }}-${{ hashFiles('devenv.lock', 'devenv.nix', 'mix.lock') }}
+          key: ${{ runner.os }}-stix-${{ matrix.stix }}-${{ hashFiles('devenv.lock', 'devenv.nix', 'mix.lock') }}
+      - name: Use the newest stix
+        if: matrix.stix == 'newest'
+        run: devenv shell -- bash -c 'fetch-deps && mix deps.update stix'
       - name: Run every check
+        if: matrix.stix == 'newest'
         run: devenv test
       # Not under `services`, which needs a published image. Medallion has none.
       - name: Start medallion
+        if: matrix.stix == 'newest'
         run: docker compose --file test/medallion/compose.yaml up --build --detach --wait
       - name: Run the integration tests
+        if: matrix.stix == 'newest'
         run: devenv shell check-integration
       - name: Show the log of medallion
-        if: failure()
+        if: failure() && matrix.stix == 'newest'
         run: docker compose --file test/medallion/compose.yaml logs
+      # `mix test` has no --no-optional-deps, so it runs on what the compile left.
+      - name: Compile and test without stix
+        if: matrix.stix == 'none'
+        run: >-
+          devenv shell -- bash -c 'fetch-deps
+          && MIX_ENV=test mix compile --no-optional-deps --warnings-as-errors
+          && MIX_ENV=test mix test --no-compile --no-deps-check'
+      - name: Test the adapter with stix 0.3.0
+        if: matrix.stix == '0.3.0'
+        run: |
+          devenv shell fetch-deps
+          sed -i 's/{:stix, "~> 0.3"/{:stix, "== 0.3.0"/' mix.exs
+          devenv shell -- bash -c 'mix deps.get && mix deps | grep -F "* stix 0.3.0 "'
+          devenv shell -- bash -c 'MIX_ENV=test mix test test/deniro/decoder/stix_test.exs'

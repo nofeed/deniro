@@ -1,7 +1,7 @@
 defmodule Deniro.MixProject do
   use Mix.Project
 
-  @version "0.1.1"
+  @version "0.2.0"
   @source_url "https://github.com/nofeed/deniro"
 
   def project do
@@ -33,7 +33,7 @@ defmodule Deniro.MixProject do
           ]
         ]
       ],
-      dialyzer: [plt_local_path: "priv/plts"]
+      dialyzer: [plt_local_path: "priv/plts", plt_add_apps: [:stix]]
     ]
   end
 
@@ -55,6 +55,7 @@ defmodule Deniro.MixProject do
     [
       {:req, "~> 0.7.5"},
       {:telemetry, "~> 1.0"},
+      {:stix, "~> 0.3", optional: true},
       {:plug, "~> 1.0", only: [:dev, :test]},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
