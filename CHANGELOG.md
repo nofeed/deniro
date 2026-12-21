@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- The message of `:request_too_large` for an object too large on its own said the limit was the
+  API root's, also when it came from the `:max_content_length` option.
+
 ## [0.3.0] - 2026-12-21
 
 Reading does not change, except that error messages also clean C1 control characters and line

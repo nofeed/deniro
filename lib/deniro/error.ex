@@ -10,8 +10,8 @@ defmodule Deniro.Error do
       (any other status) - the server refused
     * `:not_writable` - the collection cannot be written: its `can_write` is false, or the
       server answered a write with 403
-    * `:request_too_large` with no `status` - an object is larger than the
-      `max_content_length` of the API root on its own, and nothing was sent. `cause` is
+    * `:request_too_large` with no `status` - one object alone is larger than
+      `max_content_length`, so nothing was sent. `cause` is
       `%{id: id}`
     * `:partial_write` - some envelopes of `Deniro.add_objects/4` were added, then one failed,
       and the rest were not sent. `cause` is `%{statuses: statuses, unsent: count, error: error}`
@@ -165,7 +165,7 @@ defmodule Deniro.Error do
     do: "the collection cannot be written, its can_write is false"
 
   defp describe(%{reason: :request_too_large, status: nil, cause: %{id: id}}),
-    do: "the object #{inspect(id)} is larger than the max_content_length of the API root"
+    do: "the object #{inspect(id)} is larger than max_content_length"
 
   defp describe(%{reason: :partial_write, cause: %{statuses: statuses, error: error}}),
     do: "an envelope failed after #{length(statuses)} were added: #{message(error)}"
