@@ -11,11 +11,14 @@ defmodule Deniro.Error do
     * `:not_writable` - the collection cannot be written: its `can_write` is false, or the
       server answered a write with 403
     * `:request_too_large` with no `status` - one object alone is larger than
-      `max_content_length`, so nothing was sent. `cause` is
-      `%{id: id}`
+      `max_content_length`, so nothing was sent. `cause` is `%{id: id, index: index}`, with
+      its position in the list
     * `:partial_write` - some envelopes of `Deniro.add_objects/4` were added, then one failed,
       and the rest were not sent. `cause` is `%{statuses: statuses, unsent: count, error: error}`
     * `:timeout` - `Deniro.await_status/3` gave up. `cause` is `%{status: last_status}`
+    * `:retry_wait_exhausted` - a stream did not retry, because the wait would pass its
+      `:max_retry_wait`. `cause` is `%{waited: milliseconds, max: milliseconds, error: error}`,
+      with the error of the last attempt
     * `:unsupported_taxii_version` - the server speaks another version, such as TAXII 2.0
     * `:unexpected_media_type` - the response is not TAXII, such as an HTML login page
     * `:invalid_json` and `:invalid_response` - the body is not JSON, or not the resource
@@ -52,6 +55,7 @@ defmodule Deniro.Error do
           | :unprocessable
           | :partial_write
           | :timeout
+          | :retry_wait_exhausted
           | :range_not_satisfiable
           | :rate_limited
           | :server_error
@@ -184,6 +188,14 @@ defmodule Deniro.Error do
 
   defp describe(%{reason: :partial_write, cause: %{statuses: statuses, error: error}}),
     do: "an envelope failed after #{length(statuses)} were added: #{message(error)}"
+
+  defp describe(%{
+         reason: :retry_wait_exhausted,
+         cause: %{waited: waited, max: max, error: error}
+       }),
+       do:
+         "the stream waited #{waited} ms for retries, and the next would pass :max_retry_wait, " <>
+           "#{max} ms: #{message(error)}"
 
   defp describe(%{reason: :timeout, cause: %{status: status}}),
     do:

@@ -5,6 +5,7 @@ defmodule Deniro.V21 do
   alias Deniro.{
     ApiRoot,
     Client,
+    Clock,
     Collection,
     Decoder,
     Discovery,
@@ -13,7 +14,6 @@ defmodule Deniro.V21 do
     Manifest,
     Options,
     Resource,
-    Retry,
     Status,
     Timestamp,
     Versions
@@ -96,14 +96,14 @@ defmodule Deniro.V21 do
   def stream_objects(client, collection_id, options) do
     {decoder, options} = pop_decoder(client, options)
 
-    options
-    |> Pages.stream(&fetch_objects(client, collection_id, &1))
+    client
+    |> Pages.stream(options, &fetch_objects(&1, collection_id, &2))
     |> Stream.map(&Decoder.decode_envelope(&1, decoder))
   end
 
   @spec stream_manifest(Client.t(), String.t(), keyword()) :: Enumerable.t(Manifest.t())
   def stream_manifest(client, collection_id, options),
-    do: Pages.stream(options, &fetch_manifest(client, collection_id, &1))
+    do: Pages.stream(client, options, &fetch_manifest(&1, collection_id, &2))
 
   # The JSON around the objects of an envelope, with no comma yet.
   @envelope byte_size(~s({"objects":[]}))
@@ -139,15 +139,15 @@ defmodule Deniro.V21 do
         not (is_integer(value) and value > 0),
         do: raise(ArgumentError, "expected #{inspect(name)} to be a positive integer")
 
-    deadline = System.monotonic_time(:millisecond) + options[:timeout]
+    # Retries end before the deadline too.
+    deadline = Clock.now(client.request) + options[:timeout]
 
-    poll(
-      before(client, deadline),
-      status_id,
-      deadline,
-      options[:interval],
-      options[:max_interval]
-    )
+    client = %{
+      client
+      | request: Req.Request.put_private(client.request, :deniro_deadline, deadline)
+    }
+
+    poll(client, status_id, deadline, options[:interval], options[:max_interval])
   end
 
   @spec delete_object(Client.t(), Collection.t() | String.t(), String.t(), keyword()) ::
@@ -209,10 +209,11 @@ defmodule Deniro.V21 do
   # Fills each envelope with as many objects as fit, in order. An object that is too
   # large on its own fails the call before anything is sent.
   defp split(sized, limit) do
-    case Enum.find(sized, fn {_json, size} -> @envelope + size > limit end) do
-      {json, _size} ->
+    case Enum.find_index(sized, fn {_json, size} -> @envelope + size > limit end) do
+      index when is_integer(index) ->
+        {json, _size} = Enum.at(sized, index)
         id = json |> IO.iodata_to_binary() |> JSON.decode!() |> Map.get("id")
-        Error.new(:request_too_large, cause: %{id: id})
+        Error.new(:request_too_large, cause: %{id: id, index: index})
 
       nil ->
         {:ok, Enum.chunk_while(sized, {[], @envelope - 1}, &fill(&1, &2, limit), &close/1)}
@@ -257,7 +258,7 @@ defmodule Deniro.V21 do
 
   defp poll(client, status_id, deadline, interval, max_interval) do
     with {:ok, status} <- get_status(client, status_id) do
-      remaining = deadline - System.monotonic_time(:millisecond)
+      remaining = deadline - Clock.now(client.request)
 
       cond do
         status.status == "complete" ->
@@ -269,62 +270,16 @@ defmodule Deniro.V21 do
         true ->
           # Between half and all of the interval, so that clients do not poll together.
           half = div(interval, 2)
-          Process.sleep(min(half + :rand.uniform(interval - half + 1) - 1, remaining))
+
+          Clock.sleep(
+            client.request,
+            min(half + :rand.uniform(interval - half + 1) - 1, remaining)
+          )
+
           poll(client, status_id, deadline, min(interval * 2, max_interval), max_interval)
       end
     end
   end
-
-  # A poll does not retry if the wait before the retry ends past the deadline. The wait
-  # is the one `Req` would choose, so it is chosen here and passed to `Req`.
-  defp before(%Client{request: request} = client, deadline) do
-    case Req.Request.get_option(request, :retry) do
-      retry when is_function(retry, 2) ->
-        option = Req.Request.get_option(request, :retry_delay)
-        retry = &retry_in_time(retry.(&1, &2), &1, &2, option, deadline)
-        request = request |> Req.Request.drop_options([:retry_delay]) |> Req.merge(retry: retry)
-        %{client | request: request}
-
-      _not_a_function ->
-        client
-    end
-  end
-
-  defp retry_in_time(retry, request, result, option, deadline) do
-    delay =
-      case retry do
-        true -> retry_delay(request, result, option)
-        {:delay, delay} -> delay
-        _no -> nil
-      end
-
-    delay && System.monotonic_time(:millisecond) + delay <= deadline && {:delay, delay}
-  end
-
-  # As `Req` chooses it: the `:retry_delay` option, or else the `Retry-After` of a 429 or
-  # 503, or else 1, 2, 4 seconds and so on, less up to a tenth.
-  defp retry_delay(request, result, option) do
-    count = Req.Request.get_private(request, :req_retry_count, 0)
-
-    case {option, result} do
-      {delay, _result} when is_integer(delay) ->
-        delay
-
-      {delay, _result} when is_function(delay, 1) ->
-        delay.(count)
-
-      {nil, %Req.Response{status: status} = response} when status in [429, 503] ->
-        case Retry.retry_after(response) do
-          {:ok, delay} -> delay
-          _none -> backoff(count)
-        end
-
-      {nil, _result} ->
-        backoff(count)
-    end
-  end
-
-  defp backoff(count), do: trunc(Integer.pow(2, count) * 1000 * (1 - 0.1 * :rand.uniform()))
 
   defp get_decoded(client, options, fetch) do
     {decoder, options} = pop_decoder(client, options)

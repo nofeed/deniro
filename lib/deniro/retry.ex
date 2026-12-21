@@ -1,8 +1,7 @@
 defmodule Deniro.Retry do
   @moduledoc false
-  # The default `:retry` of the `Req` pipeline. `Req` limits the number of
-  # retries and waits as `Retry-After` says, but does not limit that wait, and
-  # raises if the header is not valid.
+  # Which failures to retry, and how long to wait. `Deniro.V21.HTTP` retries, not `Req`,
+  # so that it can count the waits of a stream and keep them within a deadline.
 
   @days ~w(Mon Tue Wed Thu Fri Sat Sun)
   @months ~w(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec)
@@ -41,6 +40,40 @@ defmodule Deniro.Retry do
   def retry_post?(%Req.TransportError{reason: :econnrefused}, _max), do: true
   def retry_post?(%Req.HTTPError{protocol: :http2, reason: :unprocessed}, _max), do: true
   def retry_post?(_result, _max), do: false
+
+  @doc """
+  The wait before retry `count + 1`: the `:retry_delay` of `Req`, or else the `Retry-After`
+  of a 429 or 503, or else 1, 2, 4 seconds and so on, less up to a tenth.
+  """
+  @spec delay(
+          nil | non_neg_integer() | (non_neg_integer() -> non_neg_integer()),
+          Req.Response.t() | Exception.t(),
+          non_neg_integer()
+        ) :: non_neg_integer()
+  def delay(delay, _result, _count) when is_integer(delay), do: delay
+
+  def delay(delay, _result, count) when is_function(delay, 1) do
+    case delay.(count) do
+      delay when is_integer(delay) and delay >= 0 ->
+        delay
+
+      other ->
+        raise ArgumentError,
+              "expected the :retry_delay function to return a non-negative integer, " <>
+                "got: #{inspect(other)}"
+    end
+  end
+
+  def delay(nil, %Req.Response{status: status} = response, count) when status in [429, 503] do
+    case retry_after(response) do
+      {:ok, delay} -> delay
+      _none -> backoff(count)
+    end
+  end
+
+  def delay(nil, _result, count), do: backoff(count)
+
+  defp backoff(count), do: trunc(Integer.pow(2, count) * 1000 * (1 - 0.1 * :rand.uniform()))
 
   @doc "The wait a server asked for, in milliseconds. There is none if it is over."
   @spec retry_after(Req.Response.t()) :: {:ok, non_neg_integer()} | :none | :invalid

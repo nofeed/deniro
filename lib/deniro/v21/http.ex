@@ -2,8 +2,10 @@ defmodule Deniro.V21.HTTP do
   @moduledoc false
   # Every request goes through `request/4`.
 
-  alias Deniro.{Client, Error, Retry}
+  alias Deniro.{Client, Clock, Error, Retry}
   alias Deniro.V21.MediaType
+
+  require Logger
 
   @doc """
   Sends a request, with `Req` options such as `:params` or `:body`, and returns the
@@ -13,6 +15,9 @@ defmodule Deniro.V21.HTTP do
           {:ok, Req.Response.t()} | {:error, Error.t()}
   def request(%Client{request: request, max_body_size: limit}, method, %URI{} = url, options) do
     metadata = %{method: method, host: url.host, path: url.path}
+
+    retries =
+      Map.new([:retry, :retry_delay, :max_retries, :retry_log_level], &{&1, option(request, &1)})
 
     request =
       request
@@ -25,18 +30,99 @@ defmodule Deniro.V21.HTTP do
           # A small compressed body could decompress to more than the limit.
           compressed: false,
           # A redirect could lead to plain HTTP, or take credentials to another host.
-          redirect: false
+          redirect: false,
+          # Retries are made here.
+          retry: false
         ] ++ options
       )
       |> Req.Request.put_header("accept", MediaType.taxii())
       |> Req.Request.prepend_response_steps(deniro_body: &join_body/1)
 
-    :telemetry.span([:deniro, :request], metadata, fn ->
-      result = Req.request(request)
-      {result, Map.put(metadata, :status, status(result))}
-    end)
-    |> handle(method)
+    {result, exhausted} =
+      :telemetry.span([:deniro, :request], metadata, fn ->
+        {result, attempts, exhausted} = attempt(request, retries, metadata, 1)
+        {{result, exhausted}, %{attempts: attempts}, Map.put(metadata, :status, status(result))}
+      end)
+
+    result |> handle(method) |> exhausted(exhausted)
   end
+
+  @defaults %{max_retries: 3, retry_log_level: :warning}
+  defp option(request, name), do: Req.Request.get_option(request, name, @defaults[name])
+
+  defp attempt(request, retries, metadata, attempt) do
+    {_ok_or_error, result} = response = Req.request(request)
+
+    case retry(request, retries, result, attempt) do
+      {:retry, delay} ->
+        event = Map.merge(metadata, %{attempt: attempt + 1, status: status(response)})
+        :telemetry.execute([:deniro, :request, :retry], %{delay: delay}, event)
+        log_retry(retries, result, delay, attempt)
+        Clock.sleep(request, delay)
+
+        with {counter, _max} <- Req.Request.get_private(request, :deniro_waits),
+             do: :counters.add(counter, 1, delay)
+
+        attempt(request, retries, metadata, attempt + 1)
+
+      {:stop, exhausted} ->
+        {response, attempt, exhausted}
+    end
+  end
+
+  # A retry has to be wanted, be one of `:max_retries`, end before the deadline of
+  # `Deniro.await_status/3`, and fit in the `:max_retry_wait` of a stream.
+  defp retry(request, retries, result, attempt) do
+    with retry when retry not in [false, nil] <- retries.retry && retries.retry.(request, result),
+         true <- attempt <= retries.max_retries,
+         delay = delay(retry, retries.retry_delay, result, attempt - 1),
+         true <- in_time?(request, delay) do
+      with {counter, max} <- Req.Request.get_private(request, :deniro_waits),
+           waited = :counters.get(counter, 1),
+           true <- max != :infinity and waited + delay > max,
+           do: {:stop, %{waited: waited, max: max}},
+           else: (_within -> {:retry, delay})
+    else
+      _no -> {:stop, nil}
+    end
+  end
+
+  defp delay(true, option, result, count), do: Retry.delay(option, result, count)
+
+  defp delay({:delay, delay}, _option, _result, _count) when is_integer(delay) and delay >= 0,
+    do: delay
+
+  defp delay(other, _option, _result, _count) do
+    raise ArgumentError,
+          "expected the :retry function to return a boolean or {:delay, milliseconds}, " <>
+            "got: #{inspect(other)}"
+  end
+
+  defp in_time?(request, delay) do
+    case Req.Request.get_private(request, :deniro_deadline) do
+      nil -> true
+      deadline -> Clock.now(request) + delay <= deadline
+    end
+  end
+
+  # Only the status or the kind of exception: the reason of one can hold a credential.
+  defp log_retry(%{retry_log_level: false}, _result, _delay, _attempt), do: :ok
+
+  defp log_retry(%{retry_log_level: level, max_retries: max}, result, delay, attempt) do
+    got =
+      case result do
+        %Req.Response{status: status} -> "response with status #{status}"
+        %{__struct__: module} -> "exception #{inspect(module)}"
+      end
+
+    left = if max - attempt == 1, do: "1 attempt", else: "#{max - attempt} attempts"
+    Logger.log(level, "retry: got #{got}, will retry in #{delay}ms, #{left} left")
+  end
+
+  defp exhausted({:error, error}, %{} = cause),
+    do: Error.new(:retry_wait_exhausted, cause: Map.put(cause, :error, error))
+
+  defp exhausted(result, _cause), do: result
 
   @doc "Decodes the JSON body of a response."
   @spec decode(Req.Response.t()) :: {:ok, term()} | {:error, Error.t()}
