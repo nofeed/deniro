@@ -113,11 +113,15 @@ defmodule Deniro.V21 do
   def add_objects(client, collection, objects, options) do
     sized = encode(objects)
     options = Options.validate!(options, [:max_content_length])
+    limit = options[:max_content_length]
+
+    unless limit == nil or (is_integer(limit) and limit > 0),
+      do: raise(ArgumentError, "expected :max_content_length to be a positive integer")
 
     with {:ok, collection_id} <- writable(collection),
          [_ | _] <- sized,
          url = Client.endpoint_url(client, ["collections", collection_id, "objects"]),
-         {:ok, limit} <- max_content_length(client, options[:max_content_length]),
+         {:ok, limit} <- max_content_length(client, limit),
          {:ok, envelopes} <- split(sized, limit) do
       post(client, url, envelopes, [])
     else
@@ -162,15 +166,12 @@ defmodule Deniro.V21 do
   defp writable(%Collection{id: id}), do: {:ok, id}
   defp writable(collection_id), do: {:ok, collection_id}
 
-  defp max_content_length(_client, limit) when is_integer(limit) and limit > 0, do: {:ok, limit}
+  defp max_content_length(_client, limit) when is_integer(limit), do: {:ok, limit}
 
   defp max_content_length(client, nil) do
     with {:ok, %ApiRoot{max_content_length: limit}} <- get_api_root(client),
          do: server_limit(limit)
   end
-
-  defp max_content_length(_client, _limit),
-    do: raise(ArgumentError, "expected :max_content_length to be a positive integer")
 
   # An API root keeps it as sent, and MITRE's sends a string.
   defp server_limit(limit) when is_integer(limit) and limit > 0, do: {:ok, limit}

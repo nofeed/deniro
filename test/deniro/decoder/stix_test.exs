@@ -144,8 +144,10 @@ if Code.ensure_loaded?(Deniro.Decoder.Stix) do
           serve([object, @address])
           client = client(decoder: Deniro.Decoder.Stix)
 
-          assert {:ok, %Envelope{objects: [%IPv4Addr{}], errors: [{0, ^object, %Stix.Error{}}]}} =
+          assert {:ok, %Envelope{objects: [%IPv4Addr{}], errors: [{0, ^object, error}]}} =
                    Deniro.get_objects(client, "c")
+
+          assert %Stix.Error{path: ["extensions", @definition_id, "extension_type"]} = error
         end
 
         test "decodes with the extension definitions of the collection, fetched first" do

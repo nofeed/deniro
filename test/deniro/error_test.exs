@@ -87,6 +87,42 @@ defmodule Deniro.ErrorTest do
     title = "x" <> String.duplicate("\u0301", 1_000_000)
     assert {:error, error} = request(404, %{title: title})
     assert byte_size(Exception.message(error)) < 1024
+
+    assert Exception.message(error) ==
+             "not found (HTTP 404): x" <> String.duplicate("\u0301", 199) <> "…"
+  end
+
+  test "cleans the text before counting 200 code points" do
+    # 198 characters, an invalid sequence that is one U+FFFD, and one more: 200 in all.
+    title = String.duplicate("a", 198) <> <<0xF0, 0x9F, 0x98>> <> "b"
+    error = %Error{reason: :not_found, status: 404, title: title}
+
+    assert Exception.message(error) ==
+             "not found (HTTP 404): " <> String.duplicate("a", 198) <> "\uFFFDb"
+  end
+
+  test "cuts the text of a server in every message" do
+    long = String.duplicate("a", 5000)
+
+    for error <- [
+          %Error{reason: :unexpected_media_type, cause: long},
+          %Error{reason: :unsupported_taxii_version, cause: long},
+          %Error{
+            reason: :timeout,
+            cause: %{
+              status: %Deniro.Status{
+                id: long,
+                status: long,
+                total_count: 1,
+                success_count: 0,
+                failure_count: 0,
+                pending_count: 1
+              }
+            }
+          }
+        ] do
+      assert byte_size(Exception.message(error)) < 600
+    end
   end
 
   test "shows no control of the direction of text" do

@@ -187,6 +187,17 @@ defmodule Deniro.WriteTest do
       refute_received {:request, _, _, _, _, _}
     end
 
+    test "no objects, after the checks of the options and the collection" do
+      for options <- [[max_content_length: -1], [bogus: 1]] do
+        assert_raise ArgumentError, fn -> Deniro.add_objects(client(), "c", [], options) end
+      end
+
+      collection = %Collection{id: "c", title: "C", can_read: true, can_write: false}
+
+      assert {:error, %Error{reason: :not_writable}} =
+               Deniro.add_objects(client(), collection, [])
+    end
+
     test "an object that JSON cannot encode raises, with its index" do
       error =
         assert_raise ArgumentError, fn ->
@@ -197,6 +208,20 @@ defmodule Deniro.WriteTest do
 
       assert error.message =~ "index 1"
       refute error.message =~ "PID"
+
+      error =
+        assert_raise ArgumentError, fn ->
+          Deniro.add_objects(client(), "c", [%{"name" => <<0xFF>>}], max_content_length: 1000)
+        end
+
+      assert error.message =~ "index 0"
+    end
+
+    test "204 is refused" do
+      answer([&Plug.Conn.send_resp(&1, 204, "")])
+
+      assert {:error, %Error{reason: :http_error, status: 204}} =
+               Deniro.add_objects(client(), "c", [object(1)], max_content_length: 1000)
     end
 
     test "201 with a status is accepted" do
@@ -340,6 +365,16 @@ defmodule Deniro.WriteTest do
       refute_received {:request, "GET", _, _, _, _}
     end
 
+    test "does not wait past the timeout after a 503 without Retry-After" do
+      answer([{503, %{}}])
+      started = System.monotonic_time(:millisecond)
+
+      assert {:error, %Error{reason: :server_error}} =
+               Deniro.await_status(Server.client(), "s", timeout: 500)
+
+      assert System.monotonic_time(:millisecond) - started < 500
+    end
+
     test "waits as the client chooses, if that ends before the timeout" do
       answer([{500, %{}}, {200, @complete}])
       client = Server.client(req_options: [retry_delay: fn 0 -> 0 end])
@@ -396,6 +431,13 @@ defmodule Deniro.WriteTest do
       end
 
       assert_raise Error, fn -> Deniro.delete_object!(client(), "c", "o") end
+    end
+
+    test "201 is refused" do
+      answer([{201, %{}}])
+
+      assert {:error, %Error{reason: :http_error, status: 201}} =
+               Deniro.delete_object(client(), "c", "o")
     end
 
     test "202 and 204 are accepted" do
