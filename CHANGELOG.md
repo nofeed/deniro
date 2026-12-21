@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-21
+
+Nothing changes without a decoder.
+
+### Added
+
+- `Deniro.Decoder.Stix` decodes objects to the structs of `stix`, an optional dependency from
+  0.3.0. An object that `stix` rejects is in the envelope's `errors` with its `Stix.Error`.
+
 ## [0.1.1] - 2026-12-20
 
 **This patch release changes behaviour.** Code that worked with 0.1.0 can now fail, see Changed for
@@ -73,6 +82,7 @@ not valid, so the request is not retried.
   that cannot be decoded.
 - Retries that respect `Retry-After`, up to a limit, and telemetry events.
 
-[Unreleased]: https://github.com/nofeed/deniro/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/nofeed/deniro/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/nofeed/deniro/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/nofeed/deniro/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/nofeed/deniro/releases/tag/v0.1.0

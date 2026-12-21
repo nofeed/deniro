@@ -27,4 +27,22 @@ defmodule Deniro.MitreTest do
     assert {:error, %Error{reason: :not_found, title: "Collection Not Found"}} =
              Deniro.get_collection(client, "nope")
   end
+
+  if Code.ensure_loaded?(Deniro.Decoder.Stix) do
+    test "stix decodes every object of ICS ATT&CK" do
+      client =
+        Client.new(
+          url: "https://attack-taxii.mitre.org",
+          api_root: "/api/v21/",
+          decoder: Deniro.Decoder.Stix
+        )
+
+      {:ok, collections} = Deniro.list_collections(client)
+      %{id: id} = Enum.find(collections, &(&1.title == "ICS ATT&CK"))
+
+      pages = client |> Deniro.stream_objects(id, limit: 1000) |> Enum.to_list()
+      assert Enum.flat_map(pages, & &1.errors) == []
+      assert pages |> Enum.flat_map(& &1.objects) |> length() > 1000
+    end
+  end
 end

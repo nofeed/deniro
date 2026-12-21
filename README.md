@@ -15,7 +15,7 @@ Add `deniro` to the dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:deniro, "~> 0.1.0"}
+    {:deniro, "~> 0.2.0"}
   ]
 end
 ```
@@ -65,11 +65,11 @@ run that resumes from there would skip.
 ### Decoding objects
 
 Objects are plain maps. A `:decoder`, on the client or for one call, turns them into something
-else. It is a function or a `Deniro.Decoder` module. With the [`stix`](https://github.com/nofeed/stix)
-library, for example:
+else. It is a function or a `Deniro.Decoder` module, such as `Deniro.Decoder.Stix` (see
+[STIX](#stix)):
 
 ```elixir
-{:ok, page} = Deniro.get_objects(client, collection_id, decoder: &Stix.V21.decode/1)
+{:ok, page} = Deniro.get_objects(client, collection_id, decoder: Deniro.Decoder.Stix)
 ```
 
 An object that cannot be decoded does not fail the page: `page.errors` lists it, as
@@ -82,6 +82,47 @@ An object that cannot be decoded does not fail the page: `page.errors` lists it,
 error.reason  #=> :not_found
 error.title   #=> "Collection Not Found"
 ```
+
+## STIX
+
+The [`stix`](https://hex.pm/packages/stix) library decodes objects to structs. It is an optional
+dependency of deniro, so add it to your own:
+
+```elixir
+{:deniro, "~> 0.2.0"},
+{:stix, "~> 0.3"}
+```
+
+Then `Deniro.Decoder.Stix` is there, for a client or for one call. If deniro was compiled before
+you added `stix`, compile it again with `mix deps.compile deniro --force`.
+
+```elixir
+client = Deniro.Client.new(url: "https://taxii.example.com", decoder: Deniro.Decoder.Stix)
+{:ok, page} = Deniro.get_objects(client, collection_id)
+page.objects
+#=> [%Stix.V21.Indicator{...}, %Stix.V21.IPv4Addr{value: "198.51.100.3", ...}, ...]
+```
+
+Types that `stix` does not model yet become `Stix.V21.Unsupported`. An object that `stix` rejects
+is in `page.errors` as `{index, object, %Stix.Error{}}`, and the rest of the page is decoded.
+Deviations that `stix` accepts, such as terms outside a vocabulary, are not reported: call
+`Stix.V21.Vocabulary.non_suggested/1` on a struct to get them.
+
+deniro parses a page with `JSON.decode/1`, which keeps the last value of a repeated key. So `stix`
+never sees a repeated key, which `Stix.decode/1` would refuse, and the object is decoded with the
+last value.
+
+Structs take more memory than maps, and decoding them takes longer. For a client that keeps
+memory low, set `:max_body_size`, for example to 16 MB (`16 * 1024 * 1024`). Measured with
+indicators of about 350 bytes each, median of 5 runs, on an Apple M2. The last column is the size
+of the objects when they are copied, for example sent to another process:
+
+| Page | Decoder | Time | Peak memory | Objects, copied |
+|---|---|---|---|---|
+| 10,000 indicators, 3.5 MB | none | 32 ms | +24 MB | 9 MB |
+| 10,000 indicators, 3.5 MB | `Deniro.Decoder.Stix` | 181 ms | +42 MB | 12 MB |
+| 46,345 indicators, 16 MB | none | 180 ms | +106 MB | 44 MB |
+| 46,345 indicators, 16 MB | `Deniro.Decoder.Stix` | 941 ms | +203 MB | 59 MB |
 
 ## Servers in practice
 
@@ -113,9 +154,23 @@ This is separate from the TAXII version, which is 2.1.
 
 ## Roadmap
 
-- **0.2**: an optional adapter for `stix`; the write side: adding objects, polling their status and
-  deleting them; configurable rate limits.
-- TAXII 2.0, read only, if a feed needs it.
+Every release keeps these: no process state (the caller schedules and stores), `stix` stays
+optional, TAXII 2.1 is the target (2.0 only on demand), and secrets never leave the client.
+
+- **0.2, stix**: `Deniro.Decoder.Stix`.
+- **0.3, the write side**: `add_objects/4`, split into several requests when an envelope is over
+  the API root's `max_content_length`; `await_status/3`, which polls with bounded backoff in the
+  caller's process until the status is complete or a timeout; `delete_object/4`. `can_write` is
+  checked first, with a clear error.
+- **0.4, politeness and resuming**: a `:page_interval` option for streams; `Retry-After` with a
+  cap per stream; a documented way to resume from `date_added_last`. No client-wide rate limiter:
+  that needs shared state, which belongs to the caller.
+- **0.5, interoperability**: tests against more servers than medallion and MITRE, with each quirk
+  as a test; optionally, an object with a repeated key goes to `errors` when a decoder is given;
+  TAXII 2.0, read only, if a feed needs it.
+- **0.9, release candidate**: the API is reviewed and frozen, anything deprecated is removed, a
+  security pass, and fuzzing of the resource decoders.
+- **1.0, stable**: semantic versioning from here, with `stix` 1.0 once it is out.
 
 A TAXII server is out of scope.
 

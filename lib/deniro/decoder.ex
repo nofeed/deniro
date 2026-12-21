@@ -14,6 +14,9 @@ defmodule Deniro.Decoder do
         def decode(_object), do: {:error, :not_an_indicator}
       end
 
+  `Deniro.Decoder.Stix` decodes them to the structs of the `stix` library, if it is a
+  dependency. `Stix.decode/1` is not a decoder: it takes JSON text, not a map.
+
   An object that the decoder rejects does not fail its page. It is listed in the
   `errors` of the `Deniro.Envelope`. Exceptions are not rescued, and returning
   anything else raises `ArgumentError`.
