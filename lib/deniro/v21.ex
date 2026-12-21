@@ -185,18 +185,15 @@ defmodule Deniro.V21 do
   defp server_limit(_limit), do: Resource.invalid("api-root")
 
   # Each object as JSON, with its size.
-  defp encode(objects) when is_list(objects) do
-    for {object, index} <- Enum.with_index(objects) do
-      unless is_map(object),
-        do: raise(ArgumentError, "expected objects to be a list of maps or structs")
+  defp encode(objects) do
+    unless is_list(objects) and Enum.all?(objects, &is_map/1),
+      do: raise(ArgumentError, "expected objects to be a list of maps or structs")
 
+    for {object, index} <- Enum.with_index(objects) do
       json = encode_object(object, index)
       {json, IO.iodata_length(json)}
     end
   end
-
-  defp encode(_objects),
-    do: raise(ArgumentError, "expected objects to be a list of maps or structs")
 
   # The object is left out of the message: it can hold anything.
   defp encode_object(object, index) do
