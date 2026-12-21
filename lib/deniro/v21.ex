@@ -11,19 +11,21 @@ defmodule Deniro.V21 do
     Envelope,
     Error,
     Manifest,
+    Options,
     Resource,
+    Retry,
     Status,
     Timestamp,
     Versions
   }
 
-  alias Deniro.V21.{Filters, HTTP, Pages}
+  alias Deniro.V21.{Filters, HTTP, MediaType, Pages}
 
   @type result(resource) :: {:ok, resource} | {:error, Error.t()}
 
   @spec discover(Client.t()) :: result(Discovery.t())
   def discover(client) do
-    with {:ok, map, _response} <- HTTP.get(client, Client.discovery_url(client)),
+    with {:ok, map, _response} <- get_url(client, Client.discovery_url(client)),
          do: Discovery.from_map(map)
   end
 
@@ -103,6 +105,178 @@ defmodule Deniro.V21 do
   def stream_manifest(client, collection_id, options),
     do: Pages.stream(options, &fetch_manifest(client, collection_id, &1))
 
+  # The JSON around the objects of an envelope, with no comma yet.
+  @envelope byte_size(~s({"objects":[]}))
+
+  @spec add_objects(Client.t(), Collection.t() | String.t(), [map()], keyword()) ::
+          result([Status.t()])
+  def add_objects(client, collection, objects, options) do
+    unless is_list(objects) and Enum.all?(objects, &is_map/1),
+      do: raise(ArgumentError, "expected objects to be a list of maps or structs")
+
+    options = Options.validate!(options, [:max_content_length])
+
+    with {:ok, collection_id} <- writable(collection),
+         url = Client.endpoint_url(client, ["collections", collection_id, "objects"]),
+         {:ok, limit} <- max_content_length(client, options[:max_content_length]),
+         {:ok, envelopes} <- split(objects, limit),
+         do: post(client, url, envelopes, [])
+  end
+
+  @spec await_status(Client.t(), String.t(), keyword()) :: result(Status.t())
+  def await_status(client, status_id, options) do
+    options =
+      Options.validate!(options, timeout: 120_000, interval: 1_000, max_interval: 30_000)
+
+    for {name, value} <- options,
+        not (is_integer(value) and value > 0),
+        do: raise(ArgumentError, "expected #{inspect(name)} to be a positive integer")
+
+    deadline = System.monotonic_time(:millisecond) + options[:timeout]
+
+    poll(
+      before(client, deadline),
+      status_id,
+      deadline,
+      options[:interval],
+      options[:max_interval]
+    )
+  end
+
+  @spec delete_object(Client.t(), Collection.t() | String.t(), String.t(), keyword()) ::
+          :ok | {:error, Error.t()}
+  def delete_object(client, collection, object_id, options) do
+    params =
+      options |> Options.validate!([:match]) |> Filters.to_params([:version, :spec_version])
+
+    with {:ok, collection_id} <- writable(collection),
+         url = Client.endpoint_url(client, ["collections", collection_id, "objects", object_id]),
+         {:ok, _response} <- HTTP.request(client, :delete, url, params: params),
+         do: :ok
+  end
+
+  defp writable(%Collection{can_write: false}), do: Error.new(:not_writable)
+  defp writable(%Collection{id: id}), do: {:ok, id}
+  defp writable(collection_id), do: {:ok, collection_id}
+
+  defp max_content_length(_client, limit) when is_integer(limit) and limit > 0, do: {:ok, limit}
+
+  defp max_content_length(client, nil) do
+    with {:ok, %ApiRoot{max_content_length: limit}} <- get_api_root(client),
+         do: server_limit(limit)
+  end
+
+  defp max_content_length(_client, _limit),
+    do: raise(ArgumentError, "expected :max_content_length to be a positive integer")
+
+  # An API root keeps it as sent, and MITRE's sends a string.
+  defp server_limit(limit) when is_integer(limit) and limit > 0, do: {:ok, limit}
+
+  defp server_limit(limit) when is_binary(limit) do
+    case Integer.parse(limit) do
+      {limit, ""} when limit > 0 -> {:ok, limit}
+      _ -> Resource.invalid("api-root")
+    end
+  end
+
+  defp server_limit(_limit), do: Resource.invalid("api-root")
+
+  # Fills each envelope with as many objects as fit, in order. An object that is too
+  # large on its own fails the call before anything is sent.
+  defp split(objects, limit) do
+    sized =
+      for object <- objects do
+        json = JSON.encode_to_iodata!(object)
+        {json, IO.iodata_length(json)}
+      end
+
+    case Enum.find(sized, fn {_json, size} -> @envelope + size > limit end) do
+      {json, _size} ->
+        id = json |> IO.iodata_to_binary() |> JSON.decode!() |> Map.get("id")
+        Error.new(:request_too_large, cause: %{id: id})
+
+      nil ->
+        {:ok, Enum.chunk_while(sized, {[], @envelope - 1}, &fill(&1, &2, limit), &close/1)}
+    end
+  end
+
+  defp fill({json, size}, {jsons, total}, limit) when jsons != [] and total + 1 + size > limit,
+    do: {:cont, Enum.reverse(jsons), {[json], @envelope + size}}
+
+  defp fill({json, size}, {jsons, total}, _limit), do: {:cont, {[json | jsons], total + 1 + size}}
+
+  defp close({[], _total}), do: {:cont, nil}
+  defp close({jsons, _total}), do: {:cont, Enum.reverse(jsons), nil}
+
+  defp post(_client, _url, [], statuses), do: {:ok, Enum.reverse(statuses)}
+
+  defp post(client, url, [jsons | rest], statuses) do
+    case post_envelope(client, url, jsons) do
+      {:ok, status} ->
+        post(client, url, rest, [status | statuses])
+
+      {:error, error} when statuses == [] ->
+        {:error, error}
+
+      {:error, error} ->
+        unsent = rest |> Enum.map(&length/1) |> Enum.sum()
+
+        Error.new(:partial_write,
+          cause: %{statuses: Enum.reverse(statuses), unsent: unsent, error: error}
+        )
+    end
+  end
+
+  defp post_envelope(client, url, jsons) do
+    body = IO.iodata_to_binary([~s({"objects":[), Enum.intersperse(jsons, ","), "]}"])
+    headers = [{"content-type", MediaType.taxii()}]
+
+    with {:ok, response} <- HTTP.request(client, :post, url, body: body, headers: headers),
+         {:ok, map} <- HTTP.decode(response),
+         do: Status.from_map(map)
+  end
+
+  defp poll(client, status_id, deadline, interval, max_interval) do
+    with {:ok, status} <- get_status(client, status_id) do
+      remaining = deadline - System.monotonic_time(:millisecond)
+
+      cond do
+        status.status == "complete" ->
+          {:ok, status}
+
+        remaining <= 0 ->
+          Error.new(:timeout, cause: %{status: status})
+
+        true ->
+          # Between half and all of the interval, so that clients do not poll together.
+          half = div(interval, 2)
+          Process.sleep(min(half + :rand.uniform(interval - half + 1) - 1, remaining))
+          poll(client, status_id, deadline, min(interval * 2, max_interval), max_interval)
+      end
+    end
+  end
+
+  # A poll does not retry after a `Retry-After` that ends past the deadline.
+  defp before(%Client{request: request} = client, deadline) do
+    case Req.Request.get_option(request, :retry) do
+      retry when is_function(retry, 2) ->
+        retry = fn request, result -> retry.(request, result) and in_time?(result, deadline) end
+        %{client | request: Req.merge(request, retry: retry)}
+
+      _not_a_function ->
+        client
+    end
+  end
+
+  defp in_time?(%Req.Response{} = response, deadline) do
+    case Retry.retry_after(response) do
+      {:ok, delay} -> System.monotonic_time(:millisecond) + delay <= deadline
+      _none -> true
+    end
+  end
+
+  defp in_time?(_exception, _deadline), do: true
+
   defp get_decoded(client, options, fetch) do
     {decoder, options} = pop_decoder(client, options)
 
@@ -153,7 +327,14 @@ defmodule Deniro.V21 do
   defp check_paging(_page), do: :ok
 
   defp get(client, segments, params \\ []),
-    do: HTTP.get(client, Client.endpoint_url(client, segments), params)
+    do: get_url(client, Client.endpoint_url(client, segments), params)
+
+  # Also returns the response, for its headers.
+  defp get_url(client, url, params \\ []) do
+    with {:ok, response} <- HTTP.request(client, :get, url, params: params),
+         {:ok, value} <- HTTP.decode(response),
+         do: {:ok, value, response}
+  end
 
   defp date_header(response, name) do
     with [value | _] <- Req.Response.get_header(response, name),

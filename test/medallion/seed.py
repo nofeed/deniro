@@ -42,7 +42,7 @@ data = {
     "/discovery": {
         "title": "Medallion",
         "default": "/api1/",
-        "api_roots": ["/api1/"],
+        "api_roots": ["/api1/", "/api2/"],
     },
     "api1": {
         "information": {
@@ -67,6 +67,37 @@ data = {
                 "can_read": False,
                 "can_write": False,
                 "media_types": [MEDIA_TYPE],
+            },
+        ],
+    },
+    # Tests add objects here and delete them again.
+    "api2": {
+        "information": {
+            "title": "Writable",
+            "versions": ["application/taxii+json;version=2.1"],
+            "max_content_length": 9765625,
+        },
+        "status": [],
+        "collections": [
+            {
+                "id": "e278b87e-0f9b-4c63-a34c-c8f0b3e91acf",
+                "title": "Writable",
+                "can_read": True,
+                "can_write": True,
+                "media_types": [MEDIA_TYPE],
+                "objects": [],
+                "manifest": [],
+            },
+            # Medallion keeps part of an object it refuses with 422, and then fails
+            # to add others, so those go here.
+            {
+                "id": "0b6c4a1e-5d43-4f6e-8a3b-9c2d7e1f4a60",
+                "title": "Refused",
+                "can_read": True,
+                "can_write": True,
+                "media_types": [MEDIA_TYPE],
+                "objects": [],
+                "manifest": [],
             },
         ],
     },

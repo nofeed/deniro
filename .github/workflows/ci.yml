@@ -60,6 +60,6 @@ jobs:
         if: matrix.stix == '0.3.0'
         run: |
           devenv shell fetch-deps
-          sed -i 's/{:stix, "~> 0.3"/{:stix, "== 0.3.0"/' mix.exs
+          sed -i 's/{:stix, "[^"]*"/{:stix, "== 0.3.0"/' mix.exs
           devenv shell -- bash -c 'mix deps.get && mix deps | grep -F "locked at 0.3.0 (stix)"'
           devenv shell -- bash -c 'MIX_ENV=test mix test test/deniro/decoder/stix_test.exs'

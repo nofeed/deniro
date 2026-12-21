@@ -109,6 +109,94 @@ defmodule Deniro.MedallionTest do
     end
   end
 
+  describe "writing" do
+    @writable "e278b87e-0f9b-4c63-a34c-c8f0b3e91acf"
+
+    # A new identity each time, as the server keeps what a run adds.
+    defp identity(name) do
+      <<a::32, b::16, _::4, c::12, _::2, d::62>> = :crypto.strong_rand_bytes(16)
+      <<e::16, f::48>> = <<2::2, d::62>>
+      uuid = :io_lib.format("~8.16.0b-~4.16.0b-4~3.16.0b-~4.16.0b-~12.16.0b", [a, b, c, e, f])
+
+      %{
+        "type" => "identity",
+        "spec_version" => "2.1",
+        "id" => "identity--#{uuid}",
+        "created" => "2026-01-01T00:00:00.000Z",
+        "modified" => "2026-01-01T00:00:00.000Z",
+        "name" => name
+      }
+    end
+
+    setup %{client: client}, do: %{writer: Client.put_api_root(client, "/api2/")}
+
+    test "adds objects in envelopes, waits for them, and deletes them", %{writer: client} do
+      objects = for name <- ~w(a b c), do: identity(name)
+      limit = byte_size(JSON.encode!(%{objects: [hd(objects)]}))
+
+      assert {:ok, statuses} =
+               Deniro.add_objects(client, @writable, objects, max_content_length: limit)
+
+      assert length(statuses) == 3
+
+      for status <- statuses do
+        assert {:ok, %Status{status: "complete", success_count: 1}} =
+                 Deniro.await_status(client, status.id)
+      end
+
+      [first, second, third] = objects
+
+      for object <- objects,
+          do:
+            assert(
+              {:ok, %Envelope{objects: [^object]}} =
+                Deniro.get_object(client, @writable, object["id"])
+            )
+
+      assert :ok =
+               Deniro.delete_object(client, @writable, first["id"],
+                 match: [version: first["modified"]]
+               )
+
+      assert :ok = Deniro.delete_object(client, @writable, second["id"])
+
+      for object <- [first, second] do
+        assert {:error, %Error{reason: :not_found}} =
+                 Deniro.get_object(client, @writable, object["id"])
+      end
+
+      assert {:error, %Error{reason: :not_found}} =
+               Deniro.delete_object(client, @writable, second["id"])
+
+      # The API root's max_content_length is enough for one envelope.
+      assert {:ok, [_status]} = Deniro.add_objects(client, @writable, [third])
+    end
+
+    test "refuses writes", %{client: client, writer: writer} do
+      {:ok, collections} = Deniro.list_collections(client)
+      read_only = Enum.find(collections, &(&1.id == @collection))
+
+      assert {:error, %Error{reason: :not_writable, status: nil}} =
+               Deniro.add_objects(client, read_only, [identity("a")])
+
+      assert {:error, %Error{reason: :not_writable, status: 403}} =
+               Deniro.add_objects(client, @collection, [identity("a")])
+
+      client = writer
+
+      assert {:error, %Error{reason: :unprocessable, status: 422}} =
+               Deniro.add_objects(client, "0b6c4a1e-5d43-4f6e-8a3b-9c2d7e1f4a60", [
+                 %{"type" => "x"}
+               ])
+
+      # Larger than the server's limit, which the client is told is higher.
+      large = %{identity("a") | "name" => String.duplicate("a", 10_000_000)}
+
+      assert {:error, %Error{reason: :request_too_large, status: 413}} =
+               Deniro.add_objects(client, @writable, [large], max_content_length: 20_000_000)
+    end
+  end
+
   test "refuses", %{client: client} do
     assert {:error, %Error{reason: :unauthorized}} = Deniro.discover(client(nil))
     assert {:error, %Error{reason: :not_found, title: title}} = Deniro.get_collection(client, "x")

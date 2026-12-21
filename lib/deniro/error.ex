@@ -5,8 +5,17 @@ defmodule Deniro.Error do
   `reason` is meant to be matched on:
 
     * `:bad_request` (400), `:unauthorized` (401), `:forbidden` (403), `:not_found` (404),
-      `:not_acceptable` (406), `:range_not_satisfiable` (416), `:rate_limited` (429),
-      `:server_error` (5xx) and `:http_error` (any other status) - the server refused
+      `:not_acceptable` (406), `:request_too_large` (413), `:range_not_satisfiable` (416),
+      `:unprocessable` (422), `:rate_limited` (429), `:server_error` (5xx) and `:http_error`
+      (any other status) - the server refused
+    * `:not_writable` - the collection cannot be written: its `can_write` is false, or the
+      server answered a write with 403
+    * `:request_too_large` with no `status` - an object is larger than the
+      `max_content_length` of the API root on its own, and nothing was sent. `cause` is
+      `%{id: id}`
+    * `:partial_write` - some envelopes of `Deniro.add_objects/4` were added, then one failed,
+      and the rest were not sent. `cause` is `%{statuses: statuses, unsent: count, error: error}`
+    * `:timeout` - `Deniro.await_status/3` gave up. `cause` is `%{status: last_status}`
     * `:unsupported_taxii_version` - the server speaks another version, such as TAXII 2.0
     * `:unexpected_media_type` - the response is not TAXII, such as an HTML login page
     * `:invalid_json` and `:invalid_response` - the body is not JSON, or not the resource
@@ -37,7 +46,12 @@ defmodule Deniro.Error do
           | :unauthorized
           | :forbidden
           | :not_found
+          | :not_writable
           | :not_acceptable
+          | :request_too_large
+          | :unprocessable
+          | :partial_write
+          | :timeout
           | :range_not_satisfiable
           | :rate_limited
           | :server_error
@@ -114,7 +128,8 @@ defmodule Deniro.Error do
   def put_server_message(%__MODULE__{} = error, _not_a_message), do: error
 
   @doc false
-  @spec unwrap!({:ok, value} | {:error, t()}) :: value when value: var
+  @spec unwrap!(:ok | {:ok, value} | {:error, t()}) :: :ok | value when value: var
+  def unwrap!(:ok), do: :ok
   def unwrap!({:ok, value}), do: value
   def unwrap!({:error, %__MODULE__{} = error}), do: raise(error)
 
@@ -145,6 +160,18 @@ defmodule Deniro.Error do
 
   defp describe(%{reason: :missing_cursor}),
     do: "the server has more pages but sent neither `next` nor X-TAXII-Date-Added-Last"
+
+  defp describe(%{reason: :not_writable, status: nil}),
+    do: "the collection cannot be written, its can_write is false"
+
+  defp describe(%{reason: :request_too_large, status: nil, cause: %{id: id}}),
+    do: "the object #{inspect(id)} is larger than the max_content_length of the API root"
+
+  defp describe(%{reason: :partial_write, cause: %{statuses: statuses, error: error}}),
+    do: "an envelope failed after #{length(statuses)} were added: #{message(error)}"
+
+  defp describe(%{reason: :timeout, cause: %{status: status}}),
+    do: "the status #{inspect(status.id)} is still #{inspect(status.status)}"
 
   defp describe(%{reason: reason, status: status}) do
     "#{reason |> Atom.to_string() |> String.replace("_", " ")} (HTTP #{status})"

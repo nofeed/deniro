@@ -1,36 +1,47 @@
 defmodule Deniro.V21.HTTP do
   @moduledoc false
-  # Every request goes through `get/3`.
+  # Every request goes through `request/4`.
 
   alias Deniro.{Client, Error, Retry}
   alias Deniro.V21.MediaType
 
-  @doc "Gets a JSON object. Also returns the response, for its headers."
-  @spec get(Client.t(), URI.t(), keyword()) ::
-          {:ok, term(), Req.Response.t()} | {:error, Error.t()}
-  def get(%Client{request: request, max_body_size: limit}, %URI{} = url, params \\ []) do
-    metadata = %{host: url.host, path: url.path}
+  @doc """
+  Sends a request, with `Req` options such as `:params` or `:body`, and returns the
+  response if the server accepted it.
+  """
+  @spec request(Client.t(), :get | :post | :delete, URI.t(), keyword()) ::
+          {:ok, Req.Response.t()} | {:error, Error.t()}
+  def request(%Client{request: request, max_body_size: limit}, method, %URI{} = url, options) do
+    metadata = %{method: method, host: url.host, path: url.path}
 
     request =
       request
       |> Req.merge(
-        url: url,
-        params: params,
-        into: &collect(&1, &2, limit),
-        decode_body: false,
-        # A small compressed body could decompress to more than the limit.
-        compressed: false,
-        # A redirect could lead to plain HTTP, or take credentials to another host.
-        redirect: false
+        [
+          method: method,
+          url: url,
+          into: &collect(&1, &2, limit),
+          decode_body: false,
+          # A small compressed body could decompress to more than the limit.
+          compressed: false,
+          # A redirect could lead to plain HTTP, or take credentials to another host.
+          redirect: false
+        ] ++ options
       )
-      |> Req.Request.put_header("accept", MediaType.accept())
+      |> Req.Request.put_header("accept", MediaType.taxii())
       |> Req.Request.prepend_response_steps(deniro_body: &join_body/1)
 
     :telemetry.span([:deniro, :request], metadata, fn ->
-      result = Req.get(request)
+      result = Req.request(request)
       {result, Map.put(metadata, :status, status(result))}
     end)
-    |> handle()
+    |> handle(method)
+  end
+
+  @doc "Decodes the JSON body of a response."
+  @spec decode(Req.Response.t()) :: {:ok, term()} | {:error, Error.t()}
+  def decode(%Req.Response{body: body} = response) do
+    with :ok <- check_media_type(response), do: decode_json(body)
   end
 
   # Collects the body as a list to count its bytes against the limit, not for speed.
@@ -62,19 +73,29 @@ defmodule Deniro.V21.HTTP do
   defp status({:ok, %Req.Response{status: status}}), do: status
   defp status({:error, _exception}), do: nil
 
-  defp handle({:ok, %Req.Response{private: %{deniro_limit: limit}, status: status}}),
+  defp handle({:ok, %Req.Response{private: %{deniro_limit: limit}, status: status}}, _method),
     do: Error.new(:response_too_large, status: status, cause: {:max_body_size, limit})
 
-  defp handle({:ok, %Req.Response{status: 200, body: body} = response}) do
-    with :ok <- check_media_type(response),
-         {:ok, value} <- decode_json(body),
-         do: {:ok, value, response}
-  end
+  # Adding objects is accepted with 202 (section 5.5).
+  defp handle({:ok, %Req.Response{status: status} = response}, method)
+       when status == 200 or (status == 202 and method == :post),
+       do: {:ok, response}
+
+  defp handle({:ok, %Req.Response{status: 403} = response}, method)
+       when method in [:post, :delete],
+       do: refused(:not_writable, response)
+
+  defp handle(result, _method), do: handle(result)
 
   defp handle({:ok, %Req.Response{status: 400} = response}), do: refused(:bad_request, response)
   defp handle({:ok, %Req.Response{status: 401} = response}), do: refused(:unauthorized, response)
   defp handle({:ok, %Req.Response{status: 403} = response}), do: refused(:forbidden, response)
   defp handle({:ok, %Req.Response{status: 404} = response}), do: refused(:not_found, response)
+
+  defp handle({:ok, %Req.Response{status: 413} = response}),
+    do: refused(:request_too_large, response)
+
+  defp handle({:ok, %Req.Response{status: 422} = response}), do: refused(:unprocessable, response)
 
   # A TAXII 2.0 server does not know the media type that 2.1 clients accept.
   defp handle({:ok, %Req.Response{status: 406} = response}) do

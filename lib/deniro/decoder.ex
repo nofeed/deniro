@@ -15,7 +15,8 @@ defmodule Deniro.Decoder do
       end
 
   `Deniro.Decoder.Stix` decodes them to the structs of the `stix` library, if it is a
-  dependency. `Stix.decode/1` is not a decoder: it takes JSON text, not a map.
+  dependency. Any module with `decode/1` that takes a map works too, `Stix.V21` included.
+  `Stix.decode/1` is not a decoder: it takes JSON text, not a map.
 
   An object that the decoder rejects does not fail its page. It is listed in the
   `errors` of the `Deniro.Envelope`. Exceptions are not rescued, and returning

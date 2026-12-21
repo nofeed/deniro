@@ -4,7 +4,8 @@ A client for [TAXII 2.1](https://docs.oasis-open.org/cti/taxii/v2.1/taxii-v2.1.h
 Automated Exchange of Intelligence Information), the protocol that servers use to share cyber
 threat intelligence, for Elixir.
 
-Version 0.1 reads: discovery, API roots, collections, objects, versions, manifests and status.
+It reads discovery, API roots, collections, objects, versions, manifests and status, and from
+version 0.3 it adds and deletes objects.
 
 Requires Elixir 1.20 or later.
 
@@ -15,7 +16,7 @@ Add `deniro` to the dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:deniro, "~> 0.2.1"}
+    {:deniro, "~> 0.3.0"}
   ]
 end
 ```
@@ -75,6 +76,27 @@ else. It is a function or a `Deniro.Decoder` module, such as `Deniro.Decoder.Sti
 An object that cannot be decoded does not fail the page: `page.errors` lists it, as
 `{index, object, reason}`.
 
+### Writing objects
+
+`Deniro.add_objects/4` splits the objects into envelopes that fit the API root's
+`max_content_length`, and returns a status for each. `Deniro.await_status/3` waits until one is
+complete:
+
+```elixir
+{:ok, statuses} = Deniro.add_objects(client, collection_id, objects)
+{:ok, status} = Deniro.await_status(client, hd(statuses).id)
+status.success_count
+#=> 2
+
+:ok = Deniro.delete_object(client, collection_id, object_id, match: [version: :all])
+```
+
+Objects can be maps or `stix` structs. A collection whose `can_write` is false is refused without a
+request, if the `Deniro.Collection` is passed instead of its id. If an envelope fails after others
+were added, the error is `:partial_write`, with the statuses of those added: TAXII cannot undo an
+addition. A POST is retried only when the server cannot have processed it, so objects are not added
+twice.
+
 ### Errors
 
 ```elixir
@@ -89,7 +111,7 @@ The [`stix`](https://hex.pm/packages/stix) library decodes objects to structs. I
 dependency of deniro, so add it to your own:
 
 ```elixir
-{:deniro, "~> 0.2.1"},
+{:deniro, "~> 0.3.0"},
 {:stix, "~> 0.3"}
 ```
 

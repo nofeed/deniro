@@ -1,6 +1,6 @@
 defmodule Deniro do
   @moduledoc """
-  Reads threat intelligence from [TAXII 2.1](https://docs.oasis-open.org/cti/taxii/v2.1/taxii-v2.1.html) servers.
+  Reads and writes threat intelligence on [TAXII 2.1](https://docs.oasis-open.org/cti/taxii/v2.1/taxii-v2.1.html) servers.
 
   Build a `Deniro.Client` and pass it to these functions:
 
@@ -19,8 +19,8 @@ defmodule Deniro do
   The `:req_options` in these examples replace the network with the responses of
   the specification. Leave them out to talk to a real server.
 
-  Functions return `{:ok, result}` or `{:error, error}` with a `Deniro.Error`. Those with a `!`
-  return the result or raise the error. Options that are not valid raise
+  Functions return `{:ok, result}`, or `:ok` if there is no result, or `{:error, error}` with a
+  `Deniro.Error`. Those with a `!` return the result or raise the error. Options that are not valid raise
   `ArgumentError`.
 
   ## Filters
@@ -63,12 +63,14 @@ defmodule Deniro do
 
   Every request is a `:telemetry.span/3`, including its retries:
 
-    * `[:deniro, :request, :start]` - metadata: `host` and `path`
-    * `[:deniro, :request, :stop]` - measurements: `duration`; metadata: `host`, `path` and
-      `status`, which is `nil` if there was no response
+    * `[:deniro, :request, :start]` - metadata: `method`, `host` and `path`
+    * `[:deniro, :request, :stop]` - measurements: `duration`; metadata: `method`, `host`,
+      `path` and `status`, which is `nil` if there was no response
     * `[:deniro, :request, :exception]` - when a request raises, such as in a custom
-      `Req` step. Measurements: `duration`; metadata: `host`, `path`, `kind`,
+      `Req` step. Measurements: `duration`; metadata: `method`, `host`, `path`, `kind`,
       `reason` and `stacktrace`
+
+  `method` is `:get`, `:post` or `:delete`.
   """
 
   alias Deniro.{
@@ -266,4 +268,83 @@ defmodule Deniro do
   @spec stream_manifest(Client.t(), collection_id :: String.t(), keyword()) ::
           Enumerable.t(Manifest.t())
   defdelegate stream_manifest(client, collection_id, options \\ []), to: V21
+
+  @doc """
+  Adds objects to a collection (section 5.5).
+
+  `objects` are maps or structs that `JSON` can encode, such as those of `stix`. The
+  collection is its id, or a `Deniro.Collection`: one whose `can_write` is false is
+  refused without a request, as `:not_writable`.
+
+  A request is at most the `max_content_length` of the API root, so the objects are split
+  into as many envelopes as needed, in order. Returns one `Deniro.Status` for each, which
+  `await_status/3` can follow until it is complete.
+
+  Options:
+
+    * `:max_content_length` - the largest request, in bytes. If it is not given, it is the
+      API root's, which costs one more request
+
+  An object that is too large on its own is `:request_too_large`, and nothing is sent. If an
+  envelope fails, the next ones are not sent: if one was added before, the error is
+  `:partial_write`, with the statuses of those added and the count of objects not sent. TAXII
+  cannot undo an addition. A POST is retried only when the server cannot have processed it:
+  429, 503 with `Retry-After`, a refused connection, or an HTTP/2 request it did not process.
+  """
+  @spec add_objects(Client.t(), Collection.t() | String.t(), [map()], keyword()) ::
+          result([Status.t()])
+  defdelegate add_objects(client, collection, objects, options \\ []), to: V21
+
+  @doc "Like `add_objects/4`, but raises `Deniro.Error`."
+  @spec add_objects!(Client.t(), Collection.t() | String.t(), [map()], keyword()) :: [Status.t()]
+  def add_objects!(client, collection, objects, options \\ []),
+    do: client |> add_objects(collection, objects, options) |> Error.unwrap!()
+
+  @doc """
+  Gets a status until it is complete, waiting longer between requests each time.
+
+  Options, in milliseconds:
+
+    * `:timeout` - how long to wait in all. Defaults to 2 minutes. Then the error is
+      `:timeout`, with the last status, which `get_status/2` can follow later
+    * `:interval` - the first wait. Defaults to 1 second. It doubles after each request
+    * `:max_interval` - the longest wait. Defaults to 30 seconds
+
+  Each wait is between half and all of the interval, so that clients do not poll together.
+  A request that fails, after its retries, ends the wait with its error. A `Retry-After`
+  that ends after the timeout is not waited for.
+  """
+  @spec await_status(Client.t(), status_id :: String.t(), keyword()) :: result(Status.t())
+  defdelegate await_status(client, status_id, options \\ []), to: V21
+
+  @doc "Like `await_status/3`, but raises `Deniro.Error`."
+  @spec await_status!(Client.t(), status_id :: String.t(), keyword()) :: Status.t()
+  def await_status!(client, status_id, options \\ []),
+    do: client |> await_status(status_id, options) |> Error.unwrap!()
+
+  @doc """
+  Deletes an object from a collection (section 5.7).
+
+  Without a filter, every version of the object is deleted. Takes `match` with
+  `:version` and `:spec_version`, as `get_object/4` does. The collection is its id, or a
+  `Deniro.Collection`, as in `add_objects/4`. An object that is not there is `:not_found`.
+  """
+  @spec delete_object(
+          Client.t(),
+          Collection.t() | String.t(),
+          object_id :: String.t(),
+          keyword()
+        ) :: :ok | {:error, Error.t()}
+  defdelegate delete_object(client, collection, object_id, options \\ []), to: V21
+
+  @doc "Like `delete_object/4`, but raises `Deniro.Error`."
+  @spec delete_object!(
+          Client.t(),
+          Collection.t() | String.t(),
+          object_id :: String.t(),
+          keyword()
+        ) ::
+          :ok
+  def delete_object!(client, collection, object_id, options \\ []),
+    do: client |> delete_object(collection, object_id, options) |> Error.unwrap!()
 end

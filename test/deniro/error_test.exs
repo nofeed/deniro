@@ -75,6 +75,10 @@ defmodule Deniro.ErrorTest do
     end
   end
 
+  test "202 is accepted only for adding objects" do
+    assert {:error, %Error{reason: :http_error, status: 202}} = request(202, "{}")
+  end
+
   test "does not need a valid message" do
     for body <- ["", "<html>", "[]", ~s({"title": {"a": 1}})] do
       assert {:error, error} = request(404, body)

@@ -68,6 +68,24 @@ if Code.ensure_loaded?(Deniro.Decoder.Stix) do
       assert_decoded(envelope)
     end
 
+    test "adds stix structs, encoded as JSON" do
+      test = self()
+
+      Req.Test.stub(Server, fn conn ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        send(test, {:body, body})
+        respond(conn, 202, Server.example("4.3-status"))
+      end)
+
+      {:ok, address} = Stix.V21.decode(@address)
+
+      assert {:ok, [_status]} =
+               Deniro.add_objects(client([]), "c", [address], max_content_length: 1000)
+
+      assert_received {:body, body}
+      assert JSON.decode!(body) == %{"objects" => [@address]}
+    end
+
     test "versions are not objects, so they are not decoded" do
       client = client(decoder: Deniro.Decoder.Stix)
 
