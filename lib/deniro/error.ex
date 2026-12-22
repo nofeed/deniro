@@ -35,10 +35,14 @@ defmodule Deniro.Error do
     * `:not_taxii_endpoint` - a URL that `Deniro.open/2` requested is neither a TAXII 2.1
       discovery URL nor an API root. `cause` is `%{url: url}`
     * `:no_default_api_root` - the discovery that `Deniro.open/2` got has no `default` API
-      root. `cause` is `%{api_roots: urls}`, those it lists, as absolute URLs, to choose from
+      root. `cause` is `%{api_roots: urls}`, those it lists, as absolute URLs without
+      credentials, to choose from
     * `:api_root_elsewhere` - the `default` API root that `Deniro.open/2` found is on another
-      scheme, host or port than its URL, or not secure, so the credentials were not sent there.
-      `cause` is `%{api_root: url}`. To use it, build a `Deniro.Client` for its host
+      scheme, host or port than its URL, so the credentials were not sent there. `cause` is
+      `%{api_root: url}`, without credentials. To use it, build a `Deniro.Client` for its host
+    * `:invalid_api_root` - the `default` API root that `Deniro.open/2` found cannot be used in
+      itself: it is not a string, or is malformed, or has credentials, a query or a fragment.
+      `cause` is `%{api_root: url}`, without credentials, or the value as sent if it is not a string
 
   `status` is the HTTP status. `title`, `description`, `error_id`, `error_code`,
   `http_status`, `external_details` and `details` are the server's own error message
@@ -82,6 +86,7 @@ defmodule Deniro.Error do
           | :not_taxii_endpoint
           | :no_default_api_root
           | :api_root_elsewhere
+          | :invalid_api_root
 
   @type t :: %__MODULE__{
           reason: reason(),
@@ -206,8 +211,13 @@ defmodule Deniro.Error do
 
   defp describe(%{reason: :api_root_elsewhere, cause: %{api_root: api_root}}),
     do:
-      "the default API root #{inspect(server_text(api_root))} is on another host, or not " <>
-        "secure; build a Deniro.Client for that host"
+      "the default API root #{inspect(server_text(api_root))} is on another scheme, host " <>
+        "or port; build a Deniro.Client for that host"
+
+  defp describe(%{reason: :invalid_api_root, cause: %{api_root: api_root}}),
+    do:
+      "the default API root #{inspect(server_text(api_root))} cannot be used: it has to be " <>
+        "a URL without credentials, a query or a fragment"
 
   defp describe(%{reason: :not_writable, status: nil}),
     do: "the collection cannot be written, its can_write is false"

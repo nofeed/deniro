@@ -30,8 +30,27 @@ defmodule Deniro.OpenTest do
     end
   end
 
+  # Errors are sent to the test process, to check what they show.
+  defp assert_no_credentials do
+    receive do
+      {:error, error} ->
+        refute inspect(error) =~ ~r/pw|user|s3cr3t/
+        refute Exception.message(error) =~ ~r/pw|user|s3cr3t/
+        assert_no_credentials()
+    after
+      0 -> :ok
+    end
+  end
+
   defp open(url, options \\ []) do
-    Deniro.open(url, [req_options: [plug: {Req.Test, Server}, retry_log_level: false]] ++ options)
+    result =
+      Deniro.open(
+        url,
+        [req_options: [plug: {Req.Test, Server}, retry_log_level: false]] ++ options
+      )
+
+    with {:error, error} <- result, do: send(self(), {:error, error})
+    result
   end
 
   @discovery "https://example.com:443/taxii2/"
@@ -89,12 +108,11 @@ defmodule Deniro.OpenTest do
     end
 
     test "without a default, the API roots are in the error, as absolute URLs" do
-      api_roots = ["/a/", "https://example.com/b/", "c/", 5]
+      api_roots = ["/a/", "https://user:pw@example.com/b/", "c/", 5]
 
       for discovery <- [
             %{title: "T", api_roots: api_roots},
             %{title: "T", api_roots: api_roots, default: ""},
-            %{title: "T", api_roots: api_roots, default: 5},
             %{title: "T", api_roots: api_roots, default: nil}
           ] do
         serve(%{"/taxii2/" => discovery})
@@ -113,6 +131,8 @@ defmodule Deniro.OpenTest do
         assert requests() == [@discovery]
       end
 
+      assert_no_credentials()
+
       serve(%{"/taxii2/" => %{title: "T"}})
       assert {:error, error} = open("https://example.com/taxii2/")
       assert error.cause == %{api_roots: []}
@@ -124,8 +144,12 @@ defmodule Deniro.OpenTest do
             {"https://evil.example.net/api1/", "https://evil.example.net/api1/"},
             {"https://example.com:8443/api1/", "https://example.com:8443/api1/"},
             {"http://example.com/api1/", "http://example.com/api1/"},
-            {"https://user:pw@example.com/api1", "https://user:pw@example.com/api1/"},
-            {"//evil.example.net/api1/", "https://evil.example.net/api1/"}
+            {"//evil.example.net/api1/", "https://evil.example.net/api1/"},
+            # Another host wins over what cannot be used in itself.
+            {"https://user:pw@evil.example.net/api1?a=1#b",
+             "https://evil.example.net/api1/?a=1#b"},
+            {"http://example.com/api 1/", "http://example.com/api 1/"},
+            {"https://exa mple.com/api1/", "https://exa mple.com/api1/"}
           ] do
         serve(%{"/taxii2/" => %{title: "T", default: default}})
 
@@ -136,6 +160,36 @@ defmodule Deniro.OpenTest do
         assert Exception.message(error) =~ "build a Deniro.Client"
         assert requests() == [@discovery]
       end
+
+      assert_no_credentials()
+    end
+
+    test "a default that cannot be used in itself is not requested" do
+      for {default, api_root} <- [
+            {"/api1/?a=1", "https://example.com/api1/?a=1"},
+            {"/api1?", "https://example.com/api1/?"},
+            {"/api1/#top", "https://example.com/api1/#top"},
+            {"https://user:pw@example.com/api1", "https://example.com/api1/"},
+            {"//user@example.com/api1/", "https://example.com/api1/"},
+            {"/api 1/", "https://example.com/api 1/"},
+            {"https:///api1/", "https:///api1/"},
+            {"//", "https://"},
+            {5, 5},
+            {["/api1/"], ["/api1/"]},
+            {%{"url" => "/api1/"}, %{"url" => "/api1/"}},
+            {true, true}
+          ] do
+        serve(%{"/taxii2/" => %{title: "T", default: default}, "/api1/" => @api_root})
+
+        assert {:error, %Error{reason: :invalid_api_root, cause: cause} = error} =
+                 open("https://example.com/taxii2/", auth: {:bearer, "s3cr3t"})
+
+        assert cause == %{api_root: api_root}
+        assert Exception.message(error) =~ "cannot be used"
+        assert requests() == [@discovery]
+      end
+
+      assert_no_credentials()
     end
 
     test "a default on plain HTTP is allowed on this computer, as the URL is" do

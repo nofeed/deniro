@@ -16,12 +16,15 @@ All notable changes to this project are documented here. The format is based on
   The credentials only go to the scheme, host and port of the URL given.
 - The error reasons `:not_taxii_endpoint`, for a reply that is neither discovery nor an API root,
   `:no_default_api_root`, for discovery without a `default`, with its `api_roots` in `cause`, and
-  `:api_root_elsewhere`, for a `default` on another scheme, host or port, or not secure.
+  `:api_root_elsewhere`, for a `default` on another scheme, host or port, and `:invalid_api_root`,
+  for a `default` that cannot be used in itself: not a string, malformed, or with credentials, a
+  query or a fragment. URLs in their `cause` have no credentials, even if the server sent some.
 
 ### Known limitations
 
-- `Deniro.await_status/3` still does not stop a request in progress at its timeout, so a slow
-  server makes it end later.
+- The timeout of `Deniro.await_status/3` is best effort: no wait passes it, but a request in
+  progress is not stopped, so a slow server makes it end later. A hard bound may come later, if
+  someone needs it.
 
 ## [0.4.1] - 2026-12-22
 

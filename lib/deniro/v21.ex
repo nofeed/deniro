@@ -39,28 +39,42 @@ defmodule Deniro.V21 do
   # The default API root is requested to check it, rather than fail on the first poll.
   defp open_default(client, url, %{"default" => default})
        when is_binary(default) and default != "" do
-    api_root = url |> URI.merge(default) |> Client.with_slash() |> URI.to_string()
-
-    with {:ok, client} <- put_default(client, api_root),
+    with {:ok, client} <- put_default(client, url, default),
          {:ok, value, _response} <- get(client, []),
          do: check_api_root(client, value)
   end
 
+  defp open_default(_client, _url, %{"default" => default}) when default not in [nil, ""],
+    do: Error.new(:invalid_api_root, cause: %{api_root: default})
+
   defp open_default(_client, url, discovery) do
     api_roots =
       for root when is_binary(root) <- List.wrap(discovery["api_roots"]),
-          do: url |> URI.merge(root) |> URI.to_string()
+          do: url |> URI.merge(root) |> without_userinfo()
 
     Error.new(:no_default_api_root, cause: %{api_roots: api_roots})
   end
 
-  # It raises for an API root on another scheme, host or port, or not secure, where the
-  # credentials do not go.
-  defp put_default(client, api_root) do
-    {:ok, Client.put_api_root(client, api_root)}
-  rescue
-    ArgumentError -> Error.new(:api_root_elsewhere, cause: %{api_root: api_root})
+  # The credentials do not go to another scheme, host or port, which wins over a URL
+  # that cannot be used in itself: malformed, not secure, or with a query or a fragment.
+  defp put_default(client, url, default) do
+    uri = url |> URI.merge(default) |> Client.with_slash()
+    usable? = match?({:ok, _uri}, URI.new(default)) and uri.query == nil and uri.fragment == nil
+
+    case {Client.api_root_uri(client, uri), usable?} do
+      {{:error, :elsewhere, _message}, _usable?} ->
+        Error.new(:api_root_elsewhere, cause: %{api_root: without_userinfo(uri)})
+
+      {{:ok, _checked}, true} ->
+        {:ok, Client.put_api_root(client, URI.to_string(uri))}
+
+      _invalid ->
+        Error.new(:invalid_api_root, cause: %{api_root: without_userinfo(uri)})
+    end
   end
+
+  # A server can send credentials in a URL, which errors do not show.
+  defp without_userinfo(uri), do: URI.to_string(%{uri | userinfo: nil})
 
   defp check_api_root(client, value) do
     cond do

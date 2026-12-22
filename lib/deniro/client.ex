@@ -156,8 +156,8 @@ defmodule Deniro.Client do
       ** (ArgumentError) the API root is on another host; build a Deniro.Client for that host
   """
   @spec put_api_root(t(), String.t()) :: t()
-  def put_api_root(%__MODULE__{url: url} = client, api_root) when is_binary(api_root) do
-    merge_api_root!(url, api_root)
+  def put_api_root(%__MODULE__{} = client, api_root) when is_binary(api_root) do
+    api_root_uri!(client, api_root)
     %{client | api_root: api_root}
   end
 
@@ -228,24 +228,40 @@ defmodule Deniro.Client do
     raise ArgumentError, "the client has no :api_root, see Deniro.discover/1"
   end
 
-  def endpoint_url(%__MODULE__{url: url, api_root: api_root}, segments) do
+  def endpoint_url(%__MODULE__{api_root: api_root} = client, segments) do
     path = Enum.map_join(segments, &"#{encode_segment!(&1)}/")
-    url |> merge_api_root!(api_root) |> URI.append_path("/" <> path)
+    client |> api_root_uri!(api_root) |> URI.append_path("/" <> path)
   end
 
   # Requests carry the credentials, so they only go where `:url` does. An API root
-  # can look relative but have a host, such as "//example.net/api/".
-  defp merge_api_root!(url, api_root) do
-    uri = url |> URI.merge(api_root) |> check_secure!()
+  # can look relative but have a host, such as "//example.net/api/". It is `:elsewhere`
+  # on another scheme, host or port, and `:invalid` if it is not secure in itself, with
+  # the message to raise.
+  @doc false
+  @spec api_root_uri(t(), String.t() | URI.t()) ::
+          {:ok, URI.t()} | {:error, :elsewhere | :invalid, String.t()}
+  def api_root_uri(%__MODULE__{url: url}, api_root) do
+    uri = URI.merge(url, api_root)
+    problem = insecure(uri)
 
-    if origin(uri) != origin(URI.parse(url)),
-      do:
-        raise(
-          ArgumentError,
-          "the API root is on another host; build a Deniro.Client for that host"
-        )
+    cond do
+      uri.host not in [nil, ""] and origin(uri) != origin(URI.parse(url)) ->
+        {:error, :elsewhere,
+         problem || "the API root is on another host; build a Deniro.Client for that host"}
 
-    uri
+      problem ->
+        {:error, :invalid, problem}
+
+      true ->
+        {:ok, uri}
+    end
+  end
+
+  defp api_root_uri!(client, api_root) do
+    case api_root_uri(client, api_root) do
+      {:ok, uri} -> uri
+      {:error, _where, message} -> raise ArgumentError, message
+    end
   end
 
   defp origin(%URI{scheme: scheme, host: host, port: port}),
@@ -273,20 +289,25 @@ defmodule Deniro.Client do
 
   defp validate_url!(_url), do: raise(ArgumentError, "expected :url to be a string")
 
-  defp check_secure!(%URI{userinfo: info}) when info != nil,
-    do: raise(ArgumentError, "URLs cannot have credentials, pass them as :auth")
+  defp check_secure!(uri) do
+    case insecure(uri) do
+      nil -> uri
+      problem -> raise ArgumentError, problem
+    end
+  end
 
-  defp check_secure!(%URI{host: host}) when host in [nil, ""],
-    do: raise(ArgumentError, "expected a URL with a host, such as https://example.com")
+  defp insecure(%URI{userinfo: info}) when info != nil,
+    do: "URLs cannot have credentials, pass them as :auth"
 
-  defp check_secure!(%URI{scheme: "https"} = uri), do: uri
+  defp insecure(%URI{host: host}) when host in [nil, ""],
+    do: "expected a URL with a host, such as https://example.com"
 
-  defp check_secure!(%URI{scheme: "http", host: host} = uri)
-       when host in ["localhost", "127.0.0.1", "::1"],
-       do: uri
+  defp insecure(%URI{scheme: "https"}), do: nil
 
-  defp check_secure!(%URI{}),
-    do: raise(ArgumentError, "TAXII needs HTTPS, plain HTTP is only for servers on this computer")
+  defp insecure(%URI{scheme: "http", host: host}) when host in ["localhost", "127.0.0.1", "::1"],
+    do: nil
+
+  defp insecure(%URI{}), do: "TAXII needs HTTPS, plain HTTP is only for servers on this computer"
 
   defp request(options) do
     max_retry_after = options[:max_retry_after]
