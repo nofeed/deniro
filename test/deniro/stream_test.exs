@@ -108,13 +108,12 @@ defmodule Deniro.StreamTest do
         end
 
       stub(fn query ->
-        {after_date, objects} =
+        objects =
           case query["added_after"] do
-            nil -> {nil, objects}
-            date -> {date, Enum.filter(objects, &(&1.date_added > date))}
+            nil -> objects
+            date -> Enum.filter(objects, &(&1.date_added > date))
           end
 
-        refute after_date == nil and is_map_key(query, "next")
         {page, rest} = Enum.split(objects, limit)
 
         {%{objects: page, more: rest != []},

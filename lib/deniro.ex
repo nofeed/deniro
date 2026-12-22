@@ -264,9 +264,9 @@ defmodule Deniro do
   If a server has more pages but sends no `next`, the stream continues with `:added_after`
   set to `cursor/1` of the page, as section 3.5 describes, so the objects of the page's last
   instant come again. If the last date of a page is not later than that of the page before,
-  the page is all one instant and more of it may follow, which the stream cannot get past:
-  the error is `:pagination_loop`, with `cause: {:same_instant, date}`. A larger `:limit`
-  can get past it. If there is no such date either the error is `:missing_cursor`. If the
+  the error is `:pagination_loop`, with `cause: {:same_instant, date}`: either the page is
+  all one instant and more of it may follow, which a larger `:limit` can get past, or the
+  server ignores `added_after`. If there is no such date either the error is `:missing_cursor`. If the
   server repeats a page, or sends 10 in a row without objects, it is `:pagination_loop`.
   """
   @spec stream_objects(Client.t(), collection_id :: String.t(), keyword()) ::
@@ -343,9 +343,10 @@ defmodule Deniro do
     * `:max_interval` - the longest wait. Defaults to 30 seconds
 
   Each wait is between half and all of the interval, so that clients do not poll together.
-  A request that fails, after its retries, ends the wait with its error. A retry whose wait
-  would end after the timeout is not made, and a request that has not answered by then is
-  cut off.
+  A request that fails, after its retries, ends the wait with its error. No request or
+  retry starts once the timeout has passed. The time left bounds each read of a response,
+  and the whole response, which is checked between reads, so a slow server is cut off by
+  about the timeout. Connecting is not bounded by it.
   """
   @spec await_status(Client.t(), status_id :: String.t(), keyword()) :: result(Status.t())
   defdelegate await_status(client, status_id, options \\ []), to: V21

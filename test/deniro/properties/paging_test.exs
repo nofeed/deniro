@@ -71,11 +71,11 @@ defmodule Deniro.Properties.PagingTest do
   property "resuming from the cursor of any page loses nothing, and repeats only that instant" do
     check all(
             ties <- boolean(),
-            # Without next, a stream repeats objects itself: see the property above.
-            style = :next,
+            style <- member_of(if ties, do: [:next], else: [:next, :added_after]),
             objects <- objects(ties: ties),
             additions <- additions(objects, versions: true),
-            page_size <- integer(1..6),
+            # Without next, a page of one object is all one instant.
+            page_size <- integer(if style == :next, do: 1..6, else: 2..6),
             stop_after <- integer(1..6)
           ) do
       options = [match: [version: :all]]
@@ -91,14 +91,19 @@ defmodule Deniro.Properties.PagingTest do
 
       assert MapSet.new(keys(before) ++ keys(resumed)) == MapSet.new(whole)
 
-      # Only objects added at the instant of the cursor's page come again.
+      # Only objects added at the instant of the cursor's page come again, and without next,
+      # those of the last instant of a page.
       read = keys(before) ++ keys(resumed)
 
       dates =
         Map.new(ModelServer.objects(), &{ModelServer.key(&1), ModelServer.date(&1.date_added)})
 
+      lasts = if style == :next, do: [], else: Enum.map(before ++ resumed, & &1.date_added_last)
+
+      allowed = if cursor, do: [DateTime.add(cursor, 1, :microsecond) | lasts], else: lasts
+
       for key <- read -- Enum.uniq(read) do
-        assert dates[key] == DateTime.add(cursor, 1, :microsecond)
+        assert dates[key] in allowed
       end
     end
   end

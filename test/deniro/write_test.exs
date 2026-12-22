@@ -324,21 +324,46 @@ defmodule Deniro.WriteTest do
       assert_raise Error, fn -> Deniro.await_status!(client(), "s", timeout: 1) end
     end
 
-    test "ends by its timeout while a request is in progress, with no status yet" do
-      body = JSON.encode!(@pending)
+    # A response with the parts of its body, each `delay` ms after the one before.
+    defp slow_server(parts, delay, req_options \\ []) do
+      head = "HTTP/1.1 200 OK\r\ncontent-type: application/taxii+json;version=2.1\r\n"
+      head = head <> "content-length: #{IO.iodata_length(parts)}\r\n\r\n"
+      url = Server.listen([head | parts], delay)
+      Deniro.Client.new(url: url, api_root: "/api1/", req_options: req_options)
+    end
 
-      headers =
-        "content-type: application/taxii+json;version=2.1\r\ncontent-length: #{byte_size(body)}"
-
-      response = "HTTP/1.1 200 OK\r\n#{headers}\r\n\r\n#{body}"
-      client = Deniro.Client.new(url: Server.listen(response, 500), api_root: "/api1/")
+    defp timed(fun) do
       started = System.monotonic_time(:millisecond)
+      {fun.(), System.monotonic_time(:millisecond) - started}
+    end
 
-      assert {:error, %Error{reason: :timeout, cause: %{status: nil}} = error} =
-               Deniro.await_status(client, "s", timeout: 100)
+    test "ends by its timeout while a request is in progress, with no status yet" do
+      client = slow_server([JSON.encode!(@pending)], 250)
 
-      assert System.monotonic_time(:millisecond) - started < 400
+      assert {{:error, %Error{reason: :timeout, cause: %{status: nil}} = error}, elapsed} =
+               timed(fn -> Deniro.await_status(client, "s", timeout: 100) end)
+
+      assert elapsed < 400
       assert Exception.message(error) =~ "no status"
+    end
+
+    test "ends by its timeout while a body comes slowly" do
+      # A byte every 20 ms: each read is quick, the whole body is not.
+      client = slow_server(List.duplicate(" ", 100), 20)
+
+      assert {{:error, %Error{reason: :timeout}}, elapsed} =
+               timed(fn -> Deniro.await_status(client, "s", timeout: 100) end)
+
+      assert elapsed < 400
+    end
+
+    test "keeps the client's receive_timeout when it is shorter than the time left" do
+      client = slow_server([JSON.encode!(@pending)], 1_000, receive_timeout: 50, retry: false)
+
+      assert {{:error, %Error{reason: :transport}}, elapsed} =
+               timed(fn -> Deniro.await_status(client, "s", timeout: 2_000) end)
+
+      assert elapsed < 500
     end
 
     # Load only makes the gaps longer, so the limits leave it room above.

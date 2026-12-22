@@ -251,7 +251,7 @@ Not every server follows the specification. This is what the library does about 
 |---|---|
 | Discovery under a path, such as `/api/services/taxii/v2/taxii/taxii2` (ThreatConnect) | Requested as given if the path of `:url` is a prefix and `/taxii2`. A `/taxii2` without a prefix is requested as `/taxii2/`, because servers redirect it. |
 | API roots on another host | An `ArgumentError`, because the credentials would go there. Build a client for that host. |
-| `more` without `next` | Streams continue with `added_after` set to `Deniro.cursor/1` of the page, so the objects of its last instant come again. A page that is all one instant is an error, `:pagination_loop` with `cause: {:same_instant, date}`, rather than skip the rest of that instant: pass a larger `:limit`. |
+| `more` without `next` | Streams continue with `added_after` set to `Deniro.cursor/1` of the page, so the objects of its last instant come again. A page whose last date is not later than the page before is an error, `:pagination_loop` with `cause: {:same_instant, date}`, rather than skip the rest of that instant: either the page is all one instant, which a larger `:limit` gets past, or the server ignores `added_after`. |
 | The same `next` for every page (medallion) | Accepted. Only a page that repeats is an error, `:pagination_loop`. |
 | Pages that would never end: 10 in a row without objects | An error, `:pagination_loop`. |
 | `application/json`, `application/stix+json`, or no `version` in the media type | Accepted. |
@@ -289,9 +289,10 @@ optional, TAXII 2.1 is the target (2.0 only on demand), and secrets never leave 
   cap per stream; a documented way to resume from `date_added_last`. No client-wide rate limiter:
   that needs shared state, which belongs to the caller. Telemetry counts the attempts of a
   request.
-- **0.5, interoperability**: tests against more servers than medallion and MITRE, with each quirk as a test; strict JSON with the callbacks of
-  `:json.decode/3`, so that an object with a repeated key goes to `errors` when a decoder is
-  given; TAXII 2.0, read only, if a feed needs it.
+- **0.5, interoperability**: tests against more servers than medallion and MITRE, with each
+  quirk as a test; strict JSON with the callbacks of `:json.decode/3`, so that an object with a
+  repeated key goes to `errors` when a decoder is given; TAXII 2.0, read only, if a feed needs
+  it.
 - **0.6, large pages**: envelopes are parsed as they arrive, so the peak memory of a page follows
   its objects rather than its size.
 - **0.9, release candidate**: the API is reviewed and frozen, anything deprecated is removed, a

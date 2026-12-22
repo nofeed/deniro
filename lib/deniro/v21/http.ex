@@ -45,12 +45,18 @@ defmodule Deniro.V21.HTTP do
     end)
   end
 
-  @defaults %{max_retries: 3, retry_log_level: :warning}
+  # Those of `Req`, which its options do not hold.
+  @defaults %{
+    max_retries: 3,
+    retry_log_level: :warning,
+    receive_timeout: 15_000,
+    request_timeout: :infinity
+  }
   defp option(request, name), do: Req.Request.get_option(request, name, @defaults[name])
 
   # `result` is what `Req.request/1` returns, `answer` the response or exception in it.
   defp attempt(request, retries, metadata, attempt) do
-    {_ok_or_error, answer} = result = request |> in_deadline() |> send_request()
+    {_ok_or_error, answer} = result = request |> in_deadline() |> Req.request()
 
     case retry(request, retries, answer, attempt) do
       {:retry, delay} ->
@@ -100,26 +106,31 @@ defmodule Deniro.V21.HTTP do
             "got: #{inspect(other)}"
   end
 
-  # A request of `Deniro.await_status/3` has to answer by its deadline, or is not sent.
+  # A request of `Deniro.await_status/3` has to answer by its deadline. The receive timeout
+  # bounds each read, and the request timeout the response, checked between reads.
   defp in_deadline(request) do
     case Req.Request.get_private(request, :deniro_deadline) do
       nil ->
         request
 
       deadline ->
-        left = deadline - Clock.now(request)
-        timeout = min(Req.Request.get_option(request, :receive_timeout, 15_000), left)
-        if left > 0, do: Req.merge(request, receive_timeout: timeout), else: :no_time
+        left = max(deadline - Clock.now(request), 0)
+
+        Req.merge(
+          request,
+          for(
+            name <- [:receive_timeout, :request_timeout],
+            do: {name, min(option(request, name), left)}
+          )
+        )
     end
   end
 
-  defp send_request(:no_time), do: {:error, Req.TransportError.exception(reason: :timeout)}
-  defp send_request(request), do: Req.request(request)
-
+  # A retry needs time left after its wait.
   defp in_time?(request, delay) do
     case Req.Request.get_private(request, :deniro_deadline) do
       nil -> true
-      deadline -> Clock.now(request) + delay <= deadline
+      deadline -> Clock.now(request) + delay < deadline
     end
   end
 

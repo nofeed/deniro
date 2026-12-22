@@ -53,6 +53,7 @@ defmodule Deniro.Properties.RetryTest do
   defp answering(answers, last) do
     Process.put(:answers, answers)
     Process.put(:served, [])
+    Process.put(:served_at, [])
 
     fn request ->
       {answer, rest} =
@@ -63,6 +64,7 @@ defmodule Deniro.Properties.RetryTest do
 
       Process.put(:answers, rest)
       Process.put(:served, [answer | Process.get(:served)])
+      Process.put(:served_at, [FakeClock.now() | Process.get(:served_at)])
       {request, response(answer)}
     end
   end
@@ -164,6 +166,8 @@ defmodule Deniro.Properties.RetryTest do
 
       result = Deniro.await_status(client, "s", timeout: timeout, interval: interval)
       assert FakeClock.now() <= timeout
+      # No request is sent once no time is left.
+      assert Enum.all?(Process.get(:served_at), &(&1 < timeout))
 
       if match?({:error, %Error{reason: :timeout}}, result),
         do: assert(FakeClock.now() == timeout)

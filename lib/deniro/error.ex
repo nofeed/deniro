@@ -29,8 +29,8 @@ defmodule Deniro.Error do
     * `:pagination_loop` - following the pages would not end: the server sent the same page
       twice, or 10 pages in a row without objects. Or, without `next`, the last date of a page
       was not later than that of the page before, or than `:added_after` for the first: `cause`
-      is `{:same_instant, date}`. The page is all one instant, and a larger `:limit` can get
-      past it
+      is `{:same_instant, date}`. Either the page is all one instant, which a larger `:limit`
+      can get past, or the server ignores `added_after`
     * `:missing_cursor` - the server has more pages but does not say how to get them
 
   `status` is the HTTP status. `title`, `description`, `error_id`, `error_code`,
@@ -179,8 +179,8 @@ defmodule Deniro.Error do
   defp describe(%{reason: :pagination_loop, cause: {:same_instant, last}}),
     do:
       "the server has more pages, without next, but the X-TAXII-Date-Added-Last of this one, " <>
-        "#{Timestamp.format(last)}, is not later than before: the page is all one instant, " <>
-        "which a larger :limit can get past, unless the server ignores added_after"
+        "#{Timestamp.format(last)}, is not later than the page before: either the page is " <>
+        "all one instant, which a larger :limit can get past, or the server ignores added_after"
 
   defp describe(%{reason: :pagination_loop}), do: "the server sent the same page twice"
 

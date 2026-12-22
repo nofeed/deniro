@@ -256,34 +256,38 @@ defmodule Deniro.V21 do
          do: Status.from_map(map)
   end
 
-  # A request that the deadline cuts off, or leaves no time for, is a transport timeout.
+  # No request is sent once the deadline has passed, and one that it cuts off ends the wait.
   defp poll(client, status_id, deadline, interval, max_interval, last) do
-    case get_status(client, status_id) do
-      {:ok, %Status{status: "complete"} = status} ->
+    with :ok <- before(client, deadline, last),
+         {:ok, status} <- client |> get_status(status_id) |> cut_off(client, deadline, last) do
+      if status.status == "complete" do
         {:ok, status}
-
-      {:ok, status} ->
-        remaining = deadline - Clock.now(client.request)
-
-        if remaining > 0 do
-          # Between half and all of the interval, so that clients do not poll together.
-          half = div(interval, 2)
-          wait = min(half + :rand.uniform(interval - half + 1) - 1, remaining)
-          Clock.sleep(client.request, wait)
-          poll(client, status_id, deadline, min(interval * 2, max_interval), max_interval, status)
-        else
-          Error.new(:timeout, cause: %{status: status})
-        end
-
-      {:error, %Error{reason: :transport, cause: %Req.TransportError{reason: :timeout}}} = error ->
-        if Clock.now(client.request) >= deadline,
-          do: Error.new(:timeout, cause: %{status: last}),
-          else: error
-
-      error ->
-        error
+      else
+        # Between half and all of the interval, so that clients do not poll together.
+        half = div(interval, 2)
+        wait = half + :rand.uniform(interval - half + 1) - 1
+        Clock.sleep(client.request, max(min(wait, deadline - Clock.now(client.request)), 0))
+        poll(client, status_id, deadline, min(interval * 2, max_interval), max_interval, status)
+      end
     end
   end
+
+  defp before(client, deadline, last) do
+    if Clock.now(client.request) < deadline,
+      do: :ok,
+      else: Error.new(:timeout, cause: %{status: last})
+  end
+
+  defp cut_off(
+         {:error, %Error{reason: :transport, cause: %Req.TransportError{reason: :timeout}}} =
+           error,
+         client,
+         deadline,
+         last
+       ),
+       do: with(:ok <- before(client, deadline, last), do: error)
+
+  defp cut_off(result, _client, _deadline, _last), do: result
 
   defp get_decoded(client, options, fetch) do
     {decoder, options} = pop_decoder(client, options)
