@@ -15,8 +15,7 @@ defmodule Deniro.Error do
       its position in the list
     * `:partial_write` - some envelopes of `Deniro.add_objects/4` were added, then one failed,
       and the rest were not sent. `cause` is `%{statuses: statuses, unsent: count, error: error}`
-    * `:timeout` - `Deniro.await_status/3` gave up, or a request failed after its timeout.
-      `cause` is `%{status: last_status}`, or `%{status: nil}` if no status came
+    * `:timeout` - `Deniro.await_status/3` gave up. `cause` is `%{status: last_status}`
     * `:retry_wait_exhausted` - a stream did not retry, because the wait would pass its
       `:max_retry_wait`. `cause` is `%{waited: milliseconds, max: milliseconds, error: error}`,
       with the error of the last attempt
@@ -203,9 +202,6 @@ defmodule Deniro.Error do
        do:
          "the stream waited #{waited} ms for retries, and the next would pass :max_retry_wait, " <>
            "#{max} ms: #{message(error)}"
-
-  defp describe(%{reason: :timeout, cause: %{status: nil}}),
-    do: "no status came before the timeout"
 
   defp describe(%{reason: :timeout, cause: %{status: status}}),
     do:

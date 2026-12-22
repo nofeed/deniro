@@ -39,12 +39,11 @@ defmodule Deniro.Server do
 
   @doc """
   Listens on a free port, and sends `response` to the first request, in a linked process.
-  Each part of a list is sent `delay` milliseconds after the one before.
 
   `Req.Test` has no connection, so this is for what happens on one. The client may close
   it without a request.
   """
-  def listen(response, delay \\ 0) do
+  def listen(response) do
     {:ok, socket} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
     {:ok, port} = :inet.port(socket)
 
@@ -52,19 +51,11 @@ defmodule Deniro.Server do
       {:ok, connection} = :gen_tcp.accept(socket)
 
       with {:ok, _request} <- :gen_tcp.recv(connection, 0),
-           :ok <- send_parts(connection, List.wrap(response), delay),
+           :ok <- :gen_tcp.send(connection, response),
            do: :gen_tcp.recv(connection, 0)
     end)
 
     "http://127.0.0.1:#{port}"
-  end
-
-  defp send_parts(connection, parts, delay) do
-    Enum.reduce_while(parts, :ok, fn part, :ok ->
-      Process.sleep(delay)
-      result = :gen_tcp.send(connection, part)
-      if result == :ok, do: {:cont, :ok}, else: {:halt, result}
-    end)
   end
 
   @doc "The query parameters of a request."

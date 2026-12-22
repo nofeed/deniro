@@ -147,7 +147,7 @@ defmodule Deniro.V21 do
       | request: Req.Request.put_private(client.request, :deniro_deadline, deadline)
     }
 
-    poll(client, status_id, deadline, options[:interval], options[:max_interval], nil)
+    poll(client, status_id, deadline, options[:interval], options[:max_interval])
   end
 
   @spec delete_object(Client.t(), Collection.t() | String.t(), String.t(), keyword()) ::
@@ -256,33 +256,30 @@ defmodule Deniro.V21 do
          do: Status.from_map(map)
   end
 
-  # No request is sent once the deadline has passed, and an error that comes after it, such
-  # as a request it cut off, times out the wait.
-  defp poll(client, status_id, deadline, interval, max_interval, last) do
-    with :ok <- time_left(client, deadline, last),
-         {:ok, status} <- client |> get_status(status_id) |> late_error(client, deadline, last) do
-      if status.status == "complete" do
-        {:ok, status}
-      else
-        # Between half and all of the interval, so that clients do not poll together.
-        half = div(interval, 2)
-        wait = half + :rand.uniform(interval - half + 1) - 1
-        Clock.sleep(client.request, max(min(wait, deadline - Clock.now(client.request)), 0))
-        poll(client, status_id, deadline, min(interval * 2, max_interval), max_interval, status)
+  defp poll(client, status_id, deadline, interval, max_interval) do
+    with {:ok, status} <- get_status(client, status_id) do
+      remaining = deadline - Clock.now(client.request)
+
+      cond do
+        status.status == "complete" ->
+          {:ok, status}
+
+        remaining <= 0 ->
+          Error.new(:timeout, cause: %{status: status})
+
+        true ->
+          # Between half and all of the interval, so that clients do not poll together.
+          half = div(interval, 2)
+
+          Clock.sleep(
+            client.request,
+            min(half + :rand.uniform(interval - half + 1) - 1, remaining)
+          )
+
+          poll(client, status_id, deadline, min(interval * 2, max_interval), max_interval)
       end
     end
   end
-
-  defp time_left(client, deadline, last) do
-    if Clock.now(client.request) < deadline,
-      do: :ok,
-      else: Error.new(:timeout, cause: %{status: last})
-  end
-
-  defp late_error({:error, _error} = error, client, deadline, last),
-    do: with(:ok <- time_left(client, deadline, last), do: error)
-
-  defp late_error(result, _client, _deadline, _last), do: result
 
   defp get_decoded(client, options, fetch) do
     {decoder, options} = pop_decoder(client, options)

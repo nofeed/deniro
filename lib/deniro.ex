@@ -344,12 +344,9 @@ defmodule Deniro do
     * `:max_interval` - the longest wait. Defaults to 30 seconds
 
   Each wait is between half and all of the interval, so that clients do not poll together.
-  A request that fails, after its retries, ends the wait with its error, unless the timeout
-  has passed: then the error is `:timeout`. No request or retry starts once the timeout has
-  passed. A request in progress gets the time left for each read of the response and for the
-  whole response, which is only checked between reads, so a slow server can make the wait
-  last up to twice the timeout. Waiting for a free connection and connecting are not bounded
-  by it.
+  A request that fails, after its retries, ends the wait with its error. A retry whose wait
+  would end after the timeout is not made. A request in progress is not stopped at the
+  timeout, so a slow server makes it end later.
   """
   @spec await_status(Client.t(), status_id :: String.t(), keyword()) :: result(Status.t())
   defdelegate await_status(client, status_id, options \\ []), to: V21

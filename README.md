@@ -267,6 +267,12 @@ MITRE's [public server](https://github.com/mitre-attack/attack-workbench-taxii-s
 allows 50 requests every 10 minutes. A `:page_interval` of 12 seconds spaces the pages of a stream
 at that rate, but retries and other calls count too.
 
+## Known limitations
+
+- **`Deniro.await_status/3` can end after its timeout.** The timeout bounds the waits between
+  requests and before retries, not a request in progress, so a slow server makes it end later.
+  Planned for 0.5.
+
 ## Versions
 
 The library follows semantic versioning and stays on 0.x until it covers the whole specification.
@@ -289,8 +295,9 @@ optional, TAXII 2.1 is the target (2.0 only on demand), and secrets never leave 
   cap per stream; a documented way to resume from `date_added_last`. No client-wide rate limiter:
   that needs shared state, which belongs to the caller. Telemetry counts the attempts of a
   request.
-- **0.5, interoperability**: tests against more servers than medallion and MITRE, with each
-  quirk as a test; strict JSON with the callbacks of `:json.decode/3`, so that an object with a
+- **0.5, interoperability**: first, `await_status/3` ends by its timeout also while a request is
+  in progress. Then tests against more servers than medallion and MITRE, with each quirk as a
+  test; strict JSON with the callbacks of `:json.decode/3`, so that an object with a
   repeated key goes to `errors` when a decoder is given; TAXII 2.0, read only, if a feed needs
   it.
 - **0.6, large pages**: envelopes are parsed as they arrive, so the peak memory of a page follows

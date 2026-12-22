@@ -45,35 +45,24 @@ defmodule Deniro.V21.HTTP do
     end)
   end
 
-  # Those of `Req`, which its options do not hold.
-  @defaults %{
-    max_retries: 3,
-    retry_log_level: :warning,
-    receive_timeout: 15_000,
-    request_timeout: :infinity
-  }
+  @defaults %{max_retries: 3, retry_log_level: :warning}
   defp option(request, name), do: Req.Request.get_option(request, name, @defaults[name])
 
   # `result` is what `Req.request/1` returns, `answer` the response or exception in it.
   defp attempt(request, retries, metadata, attempt) do
-    {_ok_or_error, answer} = result = request |> in_deadline() |> Req.request()
+    {_ok_or_error, answer} = result = Req.request(request)
 
     case retry(request, retries, answer, attempt) do
       {:retry, delay} ->
+        event = Map.merge(metadata, %{attempt: attempt + 1, status: status(result)})
+        :telemetry.execute([:deniro, :request, :retry], %{delay: delay}, event)
         log_retry(retries, answer, delay, attempt)
         Clock.sleep(request, delay)
 
         with {counter, _max} <- Req.Request.get_private(request, :deniro_waits),
              do: :counters.add(counter, 1, delay)
 
-        # A wait can end late, after the deadline: then the retry is not made.
-        if in_time?(request, 0) do
-          event = Map.merge(metadata, %{attempt: attempt + 1, status: status(result)})
-          :telemetry.execute([:deniro, :request, :retry], %{delay: delay}, event)
-          attempt(request, retries, metadata, attempt + 1)
-        else
-          {result, attempt, nil}
-        end
+        attempt(request, retries, metadata, attempt + 1)
 
       {:stop, exhausted} ->
         {result, attempt, exhausted}
@@ -83,7 +72,7 @@ defmodule Deniro.V21.HTTP do
   # A retry has to be wanted, be one of `:max_retries`, end before the deadline of
   # `Deniro.await_status/3`, and fit in the `:max_retry_wait` of a stream.
   defp retry(request, retries, answer, attempt) do
-    # As `Req` counts them, for `:retry` functions written for it.
+    # The retries made so far, which a `:retry` function written for `Req` may read.
     counted = Req.Request.put_private(request, :req_retry_count, attempt - 1)
 
     with retry when retry not in [false, nil] <- retries.retry && retries.retry.(counted, answer),
@@ -111,32 +100,10 @@ defmodule Deniro.V21.HTTP do
             "got: #{inspect(other)}"
   end
 
-  # A request of `Deniro.await_status/3` gets the time left. The receive timeout bounds each
-  # read, and the request timeout the response, checked between reads: a slow server can take
-  # up to twice the time left. A clock tick can leave none since the deadline was checked.
-  defp in_deadline(request) do
-    case Req.Request.get_private(request, :deniro_deadline) do
-      nil ->
-        request
-
-      deadline ->
-        left = max(deadline - Clock.now(request), 0)
-
-        Req.merge(
-          request,
-          for(
-            name <- [:receive_timeout, :request_timeout],
-            do: {name, min(option(request, name), left)}
-          )
-        )
-    end
-  end
-
-  # A retry needs time left after its wait.
   defp in_time?(request, delay) do
     case Req.Request.get_private(request, :deniro_deadline) do
       nil -> true
-      deadline -> Clock.now(request) + delay < deadline
+      deadline -> Clock.now(request) + delay <= deadline
     end
   end
 
