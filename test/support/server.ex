@@ -12,6 +12,7 @@ defmodule Deniro.Server do
   @examples %{
     "/taxii2/" => "4.1-discovery",
     "/api1/" => "4.2-api-root",
+    "/api2/" => "4.2-api-root",
     "/api1/status/2d086da7-4bdc-4f91-900e-d77486753710/" => "4.3-status",
     "/api1/collections/" => "5.1-collections",
     "/api2/collections/" => "5.1-collections",

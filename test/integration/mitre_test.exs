@@ -28,6 +28,13 @@ defmodule Deniro.MitreTest do
              Deniro.get_collection(client, "nope")
   end
 
+  test "opens ATT&CK from the server or its API root, whose max_content_length is a string" do
+    for url <- ["https://attack-taxii.mitre.org", "https://attack-taxii.mitre.org/api/v21"] do
+      assert {:ok, client} = Deniro.open(url)
+      assert client.api_root == "https://attack-taxii.mitre.org/api/v21/"
+    end
+  end
+
   if Code.ensure_loaded?(Deniro.Decoder.Stix) do
     test "stix decodes every object of ICS ATT&CK" do
       client =

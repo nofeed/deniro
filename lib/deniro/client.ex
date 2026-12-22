@@ -180,17 +180,46 @@ defmodule Deniro.Client do
   def check_max_retry_wait!(_max),
     do: raise(ArgumentError, "expected :max_retry_wait to be a non-negative integer or :infinity")
 
+  # For `Deniro.open/2`, whose URL can be discovery or an API root.
+  @doc false
+  @spec open!(term(), keyword()) :: t()
+  def open!(url, options) do
+    for name <- [:url, :api_root], Keyword.has_key?(options, name) do
+      raise ArgumentError,
+            "Deniro.open/2 takes the URL as its first argument and finds the API root, " <>
+              "so #{inspect(name)} is not an option"
+    end
+
+    uri = url |> validate_url!() |> URI.parse()
+
+    unless uri.query == nil and uri.fragment == nil,
+      do: raise(ArgumentError, "a TAXII URL cannot have a query or a fragment")
+
+    # The URL as given, which has no query or fragment to come after the slash.
+    new([{:url, if(with_slash(uri) == uri, do: url, else: url <> "/")} | options])
+  end
+
   @doc false
   @spec discovery_url(t()) :: URI.t()
   def discovery_url(%__MODULE__{url: url}) do
     uri = url |> URI.parse() |> check_secure!()
-
-    # Some servers have it under a prefix, such as ThreatConnect, which has no final
-    # slash. At the root of a host there is one, and servers redirect without it.
-    if uri.path != "/taxii2" and String.ends_with?(uri.path || "", ["/taxii2", "/taxii2/"]),
-      do: uri,
-      else: URI.merge(uri, "/taxii2/")
+    if taxii2_under_prefix?(uri.path), do: uri, else: URI.merge(uri, "/taxii2/")
   end
+
+  # TAXII endpoints end in a slash (section 3.1), and servers redirect without it, which
+  # a client does not follow. A path that is empty is the host's.
+  @doc false
+  @spec with_slash(URI.t()) :: URI.t()
+  def with_slash(%URI{path: path} = uri) do
+    if path in [nil, ""] or String.ends_with?(path, "/") or taxii2_under_prefix?(path),
+      do: uri,
+      else: %{uri | path: path <> "/"}
+  end
+
+  # Some servers have discovery under a prefix, such as ThreatConnect, which has no final
+  # slash. At the root of a host there is one.
+  defp taxii2_under_prefix?(path),
+    do: path != "/taxii2" and String.ends_with?(path || "", ["/taxii2", "/taxii2/"])
 
   # The URL of an endpoint of the API root. All of them end in a slash (section 3.1).
   @doc false

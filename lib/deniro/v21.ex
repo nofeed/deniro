@@ -23,6 +23,68 @@ defmodule Deniro.V21 do
 
   @type result(resource) :: {:ok, resource} | {:error, Error.t()}
 
+  @spec open(String.t(), keyword()) :: result(Client.t())
+  def open(url, options) do
+    client = Client.open!(url, options)
+    %URI{path: path} = url = URI.parse(client.url)
+    url = if path in [nil, "", "/"], do: Client.discovery_url(client), else: url
+
+    with {:ok, value, _response} <- get_url(client, url) do
+      if discovery?(value),
+        do: open_default(client, url, value),
+        else: client |> Client.put_api_root(URI.to_string(url)) |> check_api_root(value)
+    end
+  end
+
+  # The default API root is requested to check it, rather than fail on the first poll.
+  defp open_default(client, url, %{"default" => default})
+       when is_binary(default) and default != "" do
+    api_root = url |> URI.merge(default) |> Client.with_slash() |> URI.to_string()
+
+    with {:ok, client} <- put_default(client, api_root),
+         {:ok, value, _response} <- get(client, []),
+         do: check_api_root(client, value)
+  end
+
+  defp open_default(_client, url, discovery) do
+    api_roots =
+      for root when is_binary(root) <- List.wrap(discovery["api_roots"]),
+          do: url |> URI.merge(root) |> URI.to_string()
+
+    Error.new(:no_default_api_root, cause: %{api_roots: api_roots})
+  end
+
+  # It raises for an API root on another scheme, host or port, or not secure, where the
+  # credentials do not go.
+  defp put_default(client, api_root) do
+    {:ok, Client.put_api_root(client, api_root)}
+  rescue
+    ArgumentError -> Error.new(:api_root_elsewhere, cause: %{api_root: api_root})
+  end
+
+  defp check_api_root(client, value) do
+    cond do
+      not api_root?(value) ->
+        Error.new(:not_taxii_endpoint, cause: %{url: client.api_root})
+
+      Enum.any?(value["versions"], &MediaType.taxii_2_1?/1) ->
+        {:ok, client}
+
+      true ->
+        Error.new(:unsupported_taxii_version, cause: value["versions"])
+    end
+  end
+
+  # Both are required in an API root, and discovery has neither (sections 4.1.1 and
+  # 4.2.1). MITRE's `max_content_length` is a string.
+  defp api_root?(%{"versions" => versions, "max_content_length" => max}),
+    do: is_list(versions) and max != nil
+
+  defp api_root?(_value), do: false
+
+  defp discovery?(%{"title" => title} = value), do: is_binary(title) and not api_root?(value)
+  defp discovery?(_value), do: false
+
   @spec discover(Client.t()) :: result(Discovery.t())
   def discover(client) do
     with {:ok, map, _response} <- get_url(client, Client.discovery_url(client)),
