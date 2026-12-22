@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-22
+
+### Fixed
+
+- `Deniro.open/2` refuses a discovery `default` over 2,048 bytes as `:invalid_api_root`, before
+  resolving it, instead of making it the client's `api_root`. Its `cause` has the first 200 bytes,
+  without credentials. Behaviour change: such a `default` was accepted in 0.5.0.
+
+### Changed
+
+- The docs of `Deniro.open/2` and of `:no_default_api_root` say that its `api_roots` are not
+  checked, and that the way to use one is to pass it to `Deniro.open/2`, which checks it.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
@@ -252,7 +265,8 @@ not valid, so the request is not retried.
   that cannot be decoded.
 - Retries that respect `Retry-After`, up to a limit, and telemetry events.
 
-[Unreleased]: https://github.com/nofeed/deniro/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/nofeed/deniro/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/nofeed/deniro/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/nofeed/deniro/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/nofeed/deniro/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/nofeed/deniro/compare/v0.3.1...v0.4.0

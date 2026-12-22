@@ -35,14 +35,18 @@ defmodule Deniro.Error do
     * `:not_taxii_endpoint` - a URL that `Deniro.open/2` requested is neither a TAXII 2.1
       discovery URL nor an API root. `cause` is `%{url: url}`
     * `:no_default_api_root` - the discovery that `Deniro.open/2` got has no `default` API
-      root. `cause` is `%{api_roots: urls}`, those it lists, as absolute URLs without
-      credentials, to choose from
+      root. `cause` is `%{api_roots: urls}`, those it lists, resolved against its URL and
+      without credentials, but not otherwise checked: they can be on another host, or
+      malformed, or not URLs at all, and those that are not strings are left out. To use one,
+      pass it to `Deniro.open/2`, which checks it. If it is on another host, the credentials
+      go there, which is the caller's choice
     * `:api_root_elsewhere` - the `default` API root that `Deniro.open/2` found is on another
       scheme, host or port than its URL, so the credentials were not sent there. `cause` is
       `%{api_root: url}`, without credentials. To use it, build a `Deniro.Client` for its host
     * `:invalid_api_root` - the `default` API root that `Deniro.open/2` found cannot be used in
-      itself: it is not a string, or is malformed, or has credentials, a query or a fragment.
-      `cause` is `%{api_root: url}`, without credentials, or the value as sent if it is not a string
+      itself: it is not a string, or is over 2,048 bytes, or is malformed, or has credentials, a
+      query or a fragment. `cause` is `%{api_root: url}`, without credentials, or the value as
+      sent if it is not a string. Over 2,048 bytes, `url` is its first 200 bytes
 
   `status` is the HTTP status. `title`, `description`, `error_id`, `error_code`,
   `http_status`, `external_details` and `details` are the server's own error message
