@@ -107,6 +107,9 @@ defmodule Deniro.ErrorTest do
     for error <- [
           %Error{reason: :unexpected_media_type, cause: long},
           %Error{reason: :unsupported_taxii_version, cause: long},
+          %Error{reason: :unsupported_taxii_version, cause: [long]},
+          %Error{reason: :not_taxii_endpoint, cause: %{url: long}},
+          %Error{reason: :api_root_elsewhere, cause: %{api_root: long}},
           %Error{
             reason: :timeout,
             cause: %{

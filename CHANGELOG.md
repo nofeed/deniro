@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- `Deniro.open/2` and `Deniro.open!/2`: a client from a URL that is either the discovery URL of a
+  server or an API root, such as one a user pastes. From discovery, the `default` API root is
+  resolved against the URL and requested to check it; the client's `api_root` is an absolute URL.
+  The credentials only go to the scheme, host and port of the URL given.
+- The error reasons `:not_taxii_endpoint`, for a reply that is neither discovery nor an API root,
+  `:no_default_api_root`, for discovery without a `default`, with its `api_roots` in `cause`, and
+  `:api_root_elsewhere`, for a `default` on another scheme, host or port, or not secure.
+
 ## [0.4.1] - 2026-12-22
 
 ### Fixed

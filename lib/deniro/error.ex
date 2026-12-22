@@ -19,7 +19,8 @@ defmodule Deniro.Error do
     * `:retry_wait_exhausted` - a stream did not retry, because the wait would pass its
       `:max_retry_wait`. `cause` is `%{waited: milliseconds, max: milliseconds, error: error}`,
       with the error of the last attempt
-    * `:unsupported_taxii_version` - the server speaks another version, such as TAXII 2.0
+    * `:unsupported_taxii_version` - the server speaks another version, such as TAXII 2.0.
+      From `Deniro.open/2`, `cause` is the `versions` of the API root, without TAXII 2.1
     * `:unexpected_media_type` - the response is not TAXII, such as an HTML login page
     * `:invalid_json` and `:invalid_response` - the body is not JSON, or not the resource
       it should be
@@ -31,6 +32,13 @@ defmodule Deniro.Error do
       is `{:same_instant, date}`. Either the page is all one instant, which a larger `:limit`
       can get past, or the server ignores `added_after`
     * `:missing_cursor` - the server has more pages but does not say how to get them
+    * `:not_taxii_endpoint` - a URL that `Deniro.open/2` requested is neither a TAXII 2.1
+      discovery URL nor an API root. `cause` is `%{url: url}`
+    * `:no_default_api_root` - the discovery that `Deniro.open/2` got has no `default` API
+      root. `cause` is `%{api_roots: urls}`, those it lists, as absolute URLs, to choose from
+    * `:api_root_elsewhere` - the `default` API root that `Deniro.open/2` found is on another
+      scheme, host or port than its URL, or not secure, so the credentials were not sent there.
+      `cause` is `%{api_root: url}`. To use it, build a `Deniro.Client` for its host
 
   `status` is the HTTP status. `title`, `description`, `error_id`, `error_code`,
   `http_status`, `external_details` and `details` are the server's own error message
@@ -71,6 +79,9 @@ defmodule Deniro.Error do
           | :transport
           | :pagination_loop
           | :missing_cursor
+          | :not_taxii_endpoint
+          | :no_default_api_root
+          | :api_root_elsewhere
 
   @type t :: %__MODULE__{
           reason: reason(),
@@ -133,6 +144,7 @@ defmodule Deniro.Error do
     if length(points) > 200, do: head <> "…", else: head
   end
 
+  defp server_text(texts) when is_list(texts), do: Enum.map(texts, &server_text/1)
   defp server_text(other), do: other
 
   @doc false
@@ -185,6 +197,17 @@ defmodule Deniro.Error do
 
   defp describe(%{reason: :missing_cursor}),
     do: "the server has more pages but sent neither `next` nor X-TAXII-Date-Added-Last"
+
+  defp describe(%{reason: :not_taxii_endpoint, cause: %{url: url}}),
+    do: "#{inspect(server_text(url))} is neither a TAXII 2.1 discovery URL nor an API root"
+
+  defp describe(%{reason: :no_default_api_root}),
+    do: "the server has no default API root, choose one of its api_roots"
+
+  defp describe(%{reason: :api_root_elsewhere, cause: %{api_root: api_root}}),
+    do:
+      "the default API root #{inspect(server_text(api_root))} is on another host, or not " <>
+        "secure; build a Deniro.Client for that host"
 
   defp describe(%{reason: :not_writable, status: nil}),
     do: "the collection cannot be written, its can_write is false"

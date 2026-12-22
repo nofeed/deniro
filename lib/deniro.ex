@@ -2,13 +2,12 @@ defmodule Deniro do
   @moduledoc """
   Reads and writes threat intelligence on [TAXII 2.1](https://docs.oasis-open.org/cti/taxii/v2.1/taxii-v2.1.html) servers.
 
-  Build a `Deniro.Client` and pass it to these functions:
+  Start from the URL that a user gives, of a server or of an API root: `open/2` works out
+  which it is, and returns a `Deniro.Client` for the API root. Pass it to these functions:
 
-      iex> client = Deniro.Client.new(url: "https://example.com", req_options: [plug: {Req.Test, Deniro}])
-      iex> {:ok, discovery} = Deniro.discover(client)
-      iex> discovery.default
+      iex> {:ok, client} = Deniro.open("https://example.com", req_options: [plug: {Req.Test, Deniro}])
+      iex> client.api_root
       "https://example.com/api2/"
-      iex> client = Deniro.Client.put_api_root(client, discovery.default)
       iex> {:ok, [collection | _]} = Deniro.list_collections(client)
       iex> collection.title
       "High Value Indicator Collection"
@@ -18,6 +17,9 @@ defmodule Deniro do
 
   The `:req_options` in these examples replace the network with the responses of
   the specification. Leave them out to talk to a real server.
+
+  A caller that knows both the server and its API root can build the client with
+  `Deniro.Client.new/1`, which makes no request. `discover/1` lists the API roots of a server.
 
   Functions return `{:ok, result}`, or `:ok` if there is no result, or `{:error, error}` with a
   `Deniro.Error`. Those with a `!` return the result or raise the error. Options that are not valid raise
@@ -91,6 +93,34 @@ defmodule Deniro do
   }
 
   @type result(resource) :: {:ok, resource} | {:error, Error.t()}
+
+  @doc """
+  Returns a client for a URL that is either the discovery URL of a server or an API root, such
+  as one a user pasted.
+
+  Takes the options of `Deniro.Client.new/1`, but not `:url` nor `:api_root`, which raise
+  `ArgumentError`, as does a URL with a query or a fragment. TAXII endpoints end in a slash
+  (section 3.1), so one is added to a path without it, but not to `/taxii2` after a prefix,
+  which is discovery. A URL without a path is that of the server, whose discovery is at `/taxii2/`.
+
+  If the URL is an API root, it is the client's `api_root`, after 1 request. If it is
+  discovery, the `default` API root, resolved against it, is requested too, to check it. Either
+  way the `api_root` of the client is an absolute URL, and its `url` is the URL given, with its
+  slash. The errors are those of requests, and:
+
+    * `:not_taxii_endpoint` - a reply is neither discovery nor an API root
+    * `:no_default_api_root` - discovery has no `default`. The `cause` has its `api_roots`,
+      as absolute URLs: build a client with the one to use as `:api_root`
+    * `:api_root_elsewhere` - the `default` is on another scheme, host or port, or not secure.
+      It is not requested, because the credentials only go where the URL given does
+    * `:unsupported_taxii_version` - the `versions` of the API root have no TAXII 2.1
+  """
+  @spec open(String.t(), keyword()) :: result(Client.t())
+  defdelegate open(url, options \\ []), to: V21
+
+  @doc "Like `open/2`, but raises `Deniro.Error`."
+  @spec open!(String.t(), keyword()) :: Client.t()
+  def open!(url, options \\ []), do: url |> open(options) |> Error.unwrap!()
 
   @doc """
   Gets information about the server and its API roots (section 4.1).

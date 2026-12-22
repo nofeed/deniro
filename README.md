@@ -23,13 +23,11 @@ end
 
 ## Usage
 
+`Deniro.open/2` takes the URL of a server or of an API root, and returns a client for the API
+root:
+
 ```elixir
-client =
-  Deniro.Client.new(
-    url: "https://taxii.example.com",
-    api_root: "/api1/",
-    auth: {:basic, "user", "password"}
-  )
+{:ok, client} = Deniro.open("https://taxii.example.com", auth: {:basic, "user", "password"})
 
 {:ok, collections} = Deniro.list_collections(client)
 {:ok, page} = Deniro.get_objects(client, hd(collections).id, limit: 100, match: [type: "indicator"])
@@ -37,11 +35,11 @@ page.objects
 #=> [%{"type" => "indicator", "id" => "indicator--...", ...}, ...]
 ```
 
-`Deniro.discover/1` lists the API roots of a server. A client uses one of them:
+To choose the API root, `Deniro.discover/1` lists those of a server, and `Deniro.Client.new/1`
+builds a client for one, without a request:
 
 ```elixir
-{:ok, discovery} = Deniro.discover(client)
-client = Deniro.Client.put_api_root(client, discovery.default)
+client = Deniro.Client.new(url: "https://taxii.example.com", api_root: "/api1/", auth: auth)
 ```
 
 Decoding a page takes several times its size in memory, so pass a `:limit` for large collections.
@@ -295,11 +293,11 @@ optional, TAXII 2.1 is the target (2.0 only on demand), and secrets never leave 
   cap per stream; a documented way to resume from `date_added_last`. No client-wide rate limiter:
   that needs shared state, which belongs to the caller. Telemetry counts the attempts of a
   request.
-- **0.5, interoperability**: first, `await_status/3` ends by its timeout also while a request is
-  in progress. Then tests against more servers than medallion and MITRE, with each quirk as a
-  test; strict JSON with the callbacks of `:json.decode/3`, so that an object with a
-  repeated key goes to `errors` when a decoder is given; TAXII 2.0, read only, if a feed needs
-  it.
+- **0.5, interoperability**: `Deniro.open/2`, a client from a discovery URL or an API root (done);
+  `await_status/3` ends by its timeout also while a request is in progress. Then tests against more
+  servers than medallion and MITRE, with each quirk as a test; strict JSON with the callbacks of
+  `:json.decode/3`, so that an object with a repeated key goes to `errors` when a decoder is given;
+  TAXII 2.0, read only, if a feed needs it.
 - **0.6, large pages**: envelopes are parsed as they arrive, so the peak memory of a page follows
   its objects rather than its size.
 - **0.9, release candidate**: the API is reviewed and frozen, anything deprecated is removed, a

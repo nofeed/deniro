@@ -21,10 +21,8 @@ defmodule Deniro.MedallionTest do
     %{client: client, objects: objects}
   end
 
-  defp client(auth) do
-    url = System.get_env("MEDALLION_URL", "http://localhost:5005")
-    Client.new(url: url, api_root: "/api1/", auth: auth)
-  end
+  defp url, do: System.get_env("MEDALLION_URL", "http://localhost:5005")
+  defp client(auth), do: Client.new(url: url(), api_root: "/api1/", auth: auth)
 
   # Medallion fails with a 500 on requests with `next` but no `limit`, so these
   # tests always have one. It never sends more than 100 objects.
@@ -43,6 +41,18 @@ defmodule Deniro.MedallionTest do
 
     assert {:ok, %Status{status: "complete", successes: [_]}} =
              Deniro.get_status(client, "2d086da7-4bdc-4f91-900e-d77486753710")
+  end
+
+  test "opens a client from the discovery URL or the API root" do
+    for given <- [url() <> "/taxii2/", url() <> "/api1"] do
+      assert {:ok, client} = Deniro.open(given, auth: {:basic, "deniro", "taxi"})
+      assert client.api_root == url() <> "/api1/"
+
+      assert {:ok, [%Collection{id: @collection}, %Collection{can_read: false}]} =
+               Deniro.list_collections(client)
+    end
+
+    assert {:error, %Error{reason: :unauthorized}} = Deniro.open(url() <> "/taxii2/")
   end
 
   test "streams every object once, with the server's limit", %{client: client, objects: objects} do

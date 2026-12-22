@@ -12,9 +12,27 @@ defmodule Deniro.V21.MediaType do
           :ok | {:error, :unsupported_taxii_version | :unexpected_media_type}
   def check(nil), do: {:error, :unexpected_media_type}
 
-  def check(content_type) do
-    content_type |> String.downcase() |> String.replace([" ", "\t", "\""], "") |> classify()
+  def check(content_type), do: content_type |> normalize() |> classify()
+
+  @doc """
+  Whether a media type of the `versions` of an API root is TAXII 2.1, with its parameters
+  and case matched as `check/1` matches them.
+  """
+  @spec taxii_2_1?(term()) :: boolean()
+  def taxii_2_1?(media_type) when is_binary(media_type) do
+    case normalize(media_type) do
+      "application/taxii+json" <> params ->
+        check_version(params) == :ok and versions(params) != []
+
+      _other ->
+        false
+    end
   end
+
+  def taxii_2_1?(_media_type), do: false
+
+  defp normalize(media_type),
+    do: media_type |> String.downcase() |> String.replace([" ", "\t", "\""], "")
 
   defp classify("application/taxii+json" <> params), do: check_version(params)
   defp classify("application/stix+json" <> params), do: check_version(params)
@@ -23,16 +41,14 @@ defmodule Deniro.V21.MediaType do
   defp classify(_content_type), do: {:error, :unexpected_media_type}
 
   defp check_version(""), do: :ok
-  defp check_version(";version=2.1"), do: :ok
-  defp check_version(";version=2.1;" <> params), do: check_version(";" <> params)
-  defp check_version(";version=" <> _version), do: {:error, :unsupported_taxii_version}
 
-  defp check_version(";" <> params) do
-    case String.split(params, ";", parts: 2) do
-      [_param, params] -> check_version(";" <> params)
-      [_param] -> :ok
-    end
+  defp check_version(";" <> _rest = params) do
+    if Enum.all?(versions(params), &(&1 == "2.1")),
+      do: :ok,
+      else: {:error, :unsupported_taxii_version}
   end
 
   defp check_version(_rest), do: {:error, :unexpected_media_type}
+
+  defp versions(params), do: for("version=" <> version <- String.split(params, ";"), do: version)
 end
