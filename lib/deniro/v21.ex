@@ -256,10 +256,11 @@ defmodule Deniro.V21 do
          do: Status.from_map(map)
   end
 
-  # No request is sent once the deadline has passed, and one that it cuts off ends the wait.
+  # No request is sent once the deadline has passed, and an error that comes after it, such
+  # as a request it cut off, times out the wait.
   defp poll(client, status_id, deadline, interval, max_interval, last) do
-    with :ok <- before(client, deadline, last),
-         {:ok, status} <- client |> get_status(status_id) |> cut_off(client, deadline, last) do
+    with :ok <- time_left(client, deadline, last),
+         {:ok, status} <- client |> get_status(status_id) |> late_error(client, deadline, last) do
       if status.status == "complete" do
         {:ok, status}
       else
@@ -272,22 +273,16 @@ defmodule Deniro.V21 do
     end
   end
 
-  defp before(client, deadline, last) do
+  defp time_left(client, deadline, last) do
     if Clock.now(client.request) < deadline,
       do: :ok,
       else: Error.new(:timeout, cause: %{status: last})
   end
 
-  defp cut_off(
-         {:error, %Error{reason: :transport, cause: %Req.TransportError{reason: :timeout}}} =
-           error,
-         client,
-         deadline,
-         last
-       ),
-       do: with(:ok <- before(client, deadline, last), do: error)
+  defp late_error({:error, _error} = error, client, deadline, last),
+    do: with(:ok <- time_left(client, deadline, last), do: error)
 
-  defp cut_off(result, _client, _deadline, _last), do: result
+  defp late_error(result, _client, _deadline, _last), do: result
 
   defp get_decoded(client, options, fetch) do
     {decoder, options} = pop_decoder(client, options)

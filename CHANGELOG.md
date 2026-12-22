@@ -19,14 +19,16 @@ All notable changes to this project are documented here. The format is based on
   can repeat objects at page boundaries, and can fail with `:same_instant`, which a larger
   `:limit` gets past when the page is all one instant. With `limit: 1` it always fails if there
   is more than one page.
-- `Deniro.await_status/3` ends by about its timeout also while a request is in progress: each
-  request gets the time left as its `:receive_timeout` and `:request_timeout`, or the client's
-  if shorter. No request or retry starts once the timeout has passed. A request cut off this
-  way ends the wait with `:timeout`, whose `cause` is `%{status: nil}` if no status came.
-  Connecting is not bounded by the timeout. **Behaviour change:** it can now return `:timeout`
-  where a slow request used to finish.
+- `Deniro.await_status/3` bounds a request in progress too: each request gets the time left as
+  its `:receive_timeout` and `:request_timeout`, or the client's if shorter. A slow server can
+  still make the wait last up to twice the timeout, as the request timeout is only checked
+  between reads; waiting for a free connection and connecting are not bounded. No request or
+  retry starts once the timeout has passed, and an error after it, such as a request it cut
+  off, ends the wait with `:timeout`, whose `cause` is `%{status: nil}` if no status came.
+  **Behaviour change:** it can now return `:timeout` where a slow request used to finish, or
+  where a request failed after the timeout.
 - A custom `:retry` function sees the retries made so far in the private `:req_retry_count` of
-  the request it gets, 0 for the first failure, as with `Req`. In 0.4.0 it was not set.
+  the request it gets, 0 for the first failure. In 0.4.0 it was not set.
   **Behaviour change:** a `:retry` function that reads it gets a number instead of `nil`.
 
 ## [0.4.0] - 2026-12-21

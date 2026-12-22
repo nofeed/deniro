@@ -60,15 +60,20 @@ defmodule Deniro.V21.HTTP do
 
     case retry(request, retries, answer, attempt) do
       {:retry, delay} ->
-        event = Map.merge(metadata, %{attempt: attempt + 1, status: status(result)})
-        :telemetry.execute([:deniro, :request, :retry], %{delay: delay}, event)
         log_retry(retries, answer, delay, attempt)
         Clock.sleep(request, delay)
 
         with {counter, _max} <- Req.Request.get_private(request, :deniro_waits),
              do: :counters.add(counter, 1, delay)
 
-        attempt(request, retries, metadata, attempt + 1)
+        # A wait can end late, after the deadline: then the retry is not made.
+        if in_time?(request, 0) do
+          event = Map.merge(metadata, %{attempt: attempt + 1, status: status(result)})
+          :telemetry.execute([:deniro, :request, :retry], %{delay: delay}, event)
+          attempt(request, retries, metadata, attempt + 1)
+        else
+          {result, attempt, nil}
+        end
 
       {:stop, exhausted} ->
         {result, attempt, exhausted}
@@ -106,8 +111,9 @@ defmodule Deniro.V21.HTTP do
             "got: #{inspect(other)}"
   end
 
-  # A request of `Deniro.await_status/3` has to answer by its deadline. The receive timeout
-  # bounds each read, and the request timeout the response, checked between reads.
+  # A request of `Deniro.await_status/3` gets the time left. The receive timeout bounds each
+  # read, and the request timeout the response, checked between reads: a slow server can take
+  # up to twice the time left. A clock tick can leave none since the deadline was checked.
   defp in_deadline(request) do
     case Req.Request.get_private(request, :deniro_deadline) do
       nil ->

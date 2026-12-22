@@ -1,7 +1,7 @@
 defmodule Deniro.WriteTest do
   use ExUnit.Case, async: true
 
-  alias Deniro.{Collection, Error, Retry, Server, Status}
+  alias Deniro.{Collection, Error, FakeClock, Retry, Server, Status}
 
   @status "4.3-status" |> Server.example() |> JSON.decode!()
   @pending %{@status | "status" => "pending"}
@@ -345,6 +345,45 @@ defmodule Deniro.WriteTest do
 
       assert elapsed < 400
       assert Exception.message(error) =~ "no status"
+    end
+
+    # Answers each request with what `fun` returns for its number, 1, 2, …
+    defp count_requests(fun) do
+      calls = :counters.new(1, [])
+
+      Req.Test.stub(Server, fn conn ->
+        :counters.add(calls, 1, 1)
+        fun.(conn, :counters.get(calls, 1))
+      end)
+
+      calls
+    end
+
+    test "an error after the timeout ends the wait with :timeout and the last status" do
+      count_requests(fn
+        conn, 1 ->
+          Server.respond(conn, 200, @pending)
+
+        conn, _later ->
+          FakeClock.advance(1_000)
+          Req.Test.transport_error(conn, :econnrefused)
+      end)
+
+      client = FakeClock.put(Server.client())
+
+      assert {:error, %Error{reason: :timeout, cause: %{status: %Status{status: "pending"}}}} =
+               Deniro.await_status(client, "s", timeout: 500, interval: 10)
+    end
+
+    test "a retry needs time left after its wait" do
+      calls = count_requests(fn conn, _number -> Server.respond(conn, 503, "{}") end)
+      client = FakeClock.put(Server.client(req_options: [retry_delay: 100]))
+
+      assert {:error, %Error{reason: :server_error}} =
+               Deniro.await_status(client, "s", timeout: 100)
+
+      assert :counters.get(calls, 1) == 1
+      assert FakeClock.sleeps() == []
     end
 
     test "ends by its timeout while a body comes slowly" do

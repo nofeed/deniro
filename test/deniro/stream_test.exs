@@ -239,6 +239,12 @@ defmodule Deniro.StreamTest do
       assert consume(pages()) == {[1, 2], :pagination_loop}
     end
 
+    test "with the date that is not later in the cause" do
+      endless(&{page([&1], more: true), last("2026-01-01T00:00:0#{9 - &1}Z")})
+      error = assert_raise Error, fn -> Stream.run(pages()) end
+      assert error.cause == {:same_instant, ~U[2026-01-01 00:00:07Z]}
+    end
+
     test "when the first date is not later than the caller's" do
       for added_after <- ["2026-01-01T01:00:00+01:00", ~U[2026-01-01 00:00:00Z]] do
         endless(&{page([&1], more: true), last("2026-01-01T00:00:00Z")})

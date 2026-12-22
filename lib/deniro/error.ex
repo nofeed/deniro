@@ -15,8 +15,8 @@ defmodule Deniro.Error do
       its position in the list
     * `:partial_write` - some envelopes of `Deniro.add_objects/4` were added, then one failed,
       and the rest were not sent. `cause` is `%{statuses: statuses, unsent: count, error: error}`
-    * `:timeout` - `Deniro.await_status/3` gave up. `cause` is `%{status: last_status}`, or
-      `%{status: nil}` if no status came
+    * `:timeout` - `Deniro.await_status/3` gave up, or a request failed after its timeout.
+      `cause` is `%{status: last_status}`, or `%{status: nil}` if no status came
     * `:retry_wait_exhausted` - a stream did not retry, because the wait would pass its
       `:max_retry_wait`. `cause` is `%{waited: milliseconds, max: milliseconds, error: error}`,
       with the error of the last attempt
@@ -179,7 +179,7 @@ defmodule Deniro.Error do
   defp describe(%{reason: :pagination_loop, cause: {:same_instant, last}}),
     do:
       "the server has more pages, without next, but the X-TAXII-Date-Added-Last of this one, " <>
-        "#{Timestamp.format(last)}, is not later than the page before: either the page is " <>
+        "#{Timestamp.format(last)}, is not later than the date before: either the page is " <>
         "all one instant, which a larger :limit can get past, or the server ignores added_after"
 
   defp describe(%{reason: :pagination_loop}), do: "the server sent the same page twice"

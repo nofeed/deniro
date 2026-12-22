@@ -185,7 +185,7 @@ defmodule Deniro.PolitenessTest do
       assert FakeClock.sleeps() == [0, 10, 20]
     end
 
-    test "a :retry function sees the retries made so far, as with Req" do
+    test "a :retry function sees the retries made so far" do
       serve(3)
       test = self()
 
