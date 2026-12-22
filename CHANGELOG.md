@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-22
+
+### Fixed
+
+- Streams from a server that sends `more` without `next` no longer skip the objects added at
+  the instant that ends a page and did not fit in it. They continue from `Deniro.cursor/1` of
+  the page, so those objects come again. If the last date of a page is not later than that of
+  the page before, the page is all one instant, and the error is `:pagination_loop` with
+  `cause: {:same_instant, date}`, rather than skip the rest of it. This replaces the
+  `:pagination_loop` of a date that is not later than the last. **Behaviour change:** such a
+  stream can repeat objects at page boundaries, and can fail with `:same_instant`, which a
+  larger `:limit` gets past. With `limit: 1` it always fails if there is more than one page.
+- `Deniro.await_status/3` ends by its timeout also while a request is in progress: each
+  request gets the time left as its `:receive_timeout`, or the client's if that is shorter, and
+  is not sent when no time is left. A request cut off this way ends the wait with `:timeout`,
+  whose `cause` is `%{status: nil}` if no status came. **Behaviour change:** it can now return
+  `:timeout` where a slow request used to finish.
+- A custom `:retry` function sees the retries made so far again, in the private
+  `:req_retry_count` of the request it gets, 0 for the first failure, as with `Req`. In 0.4.0
+  it was always 0.
+
 ## [0.4.0] - 2026-12-21
 
 ### Changed
@@ -210,7 +231,8 @@ not valid, so the request is not retried.
   that cannot be decoded.
 - Retries that respect `Retry-After`, up to a limit, and telemetry events.
 
-[Unreleased]: https://github.com/nofeed/deniro/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/nofeed/deniro/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/nofeed/deniro/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/nofeed/deniro/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/nofeed/deniro/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/nofeed/deniro/compare/v0.2.1...v0.3.0
