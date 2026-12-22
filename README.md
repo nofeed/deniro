@@ -269,7 +269,7 @@ at that rate, but retries and other calls count too.
 
 - **`Deniro.await_status/3` can end after its timeout.** The timeout bounds the waits between
   requests and before retries, not a request in progress, so a slow server makes it end later.
-  Planned for 0.5.
+  Planned for a later 0.5 release.
 
 ## Versions
 

@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
 ### Added
 
 - `Deniro.open/2` and `Deniro.open!/2`: a client from a URL that is either the discovery URL of a
@@ -15,6 +17,11 @@ All notable changes to this project are documented here. The format is based on
 - The error reasons `:not_taxii_endpoint`, for a reply that is neither discovery nor an API root,
   `:no_default_api_root`, for discovery without a `default`, with its `api_roots` in `cause`, and
   `:api_root_elsewhere`, for a `default` on another scheme, host or port, or not secure.
+
+### Known limitations
+
+- `Deniro.await_status/3` still does not stop a request in progress at its timeout, so a slow
+  server makes it end later.
 
 ## [0.4.1] - 2026-12-22
 
@@ -242,7 +249,8 @@ not valid, so the request is not retried.
   that cannot be decoded.
 - Retries that respect `Retry-After`, up to a limit, and telemetry events.
 
-[Unreleased]: https://github.com/nofeed/deniro/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/nofeed/deniro/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/nofeed/deniro/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/nofeed/deniro/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/nofeed/deniro/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/nofeed/deniro/compare/v0.3.0...v0.3.1
