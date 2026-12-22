@@ -192,6 +192,42 @@ defmodule Deniro.OpenTest do
       assert_no_credentials()
     end
 
+    test "a default over 2,048 bytes is not requested, and its cause is cut to 200 bytes" do
+      # 29 + 2,020 bytes: without userinfo, 200 bytes would end inside an é.
+      long = "https://user:pw@example.com/a" <> String.duplicate("é", 1010)
+      far = "https://evil.example.net/" <> String.duplicate("a", 2024)
+
+      for {default, api_root} <- [
+            {long, "https://example.com/a" <> String.duplicate("é", 89)},
+            {"/" <> String.duplicate("a", 2048), "/" <> String.duplicate("a", 199)},
+            {"https://" <> String.duplicate("u", 2026) <> "@example.com/a/",
+             "https://example.com/a/"},
+            # Checked before it is resolved, so before another host.
+            {far, binary_part(far, 0, 200)}
+          ] do
+        assert byte_size(default) == 2049
+        serve(%{"/taxii2/" => %{title: "T", default: default}})
+
+        assert {:error, %Error{reason: :invalid_api_root, cause: cause} = error} =
+                 open("https://example.com/taxii2/", auth: {:bearer, "s3cr3t"})
+
+        assert cause == %{api_root: api_root}
+        assert byte_size(Exception.message(error)) < 1000
+        assert requests() == [@discovery]
+      end
+
+      assert_no_credentials()
+    end
+
+    test "a default of 2,048 bytes is used" do
+      default = "/" <> String.duplicate("a", 2046) <> "/"
+      serve(%{"/taxii2/" => %{title: "T", default: default}, default => @api_root})
+
+      assert {:ok, client} = open("https://example.com/taxii2/")
+      assert client.api_root == "https://example.com" <> default
+      assert requests() == [@discovery, "https://example.com:443" <> default]
+    end
+
     test "a default on plain HTTP is allowed on this computer, as the URL is" do
       serve(%{"/taxii2/" => %{title: "T", default: "/api1/"}, "/api1/" => @api_root})
       assert {:ok, client} = open("http://localhost:5005/taxii2/")

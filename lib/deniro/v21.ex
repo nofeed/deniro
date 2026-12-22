@@ -55,6 +55,15 @@ defmodule Deniro.V21 do
     Error.new(:no_default_api_root, cause: %{api_roots: api_roots})
   end
 
+  # Every request would carry a longer one. Its cause is cut on a UTF-8 boundary, which
+  # JSON strings are.
+  defp put_default(_client, _url, default) when byte_size(default) > 2048 do
+    url = default |> URI.parse() |> without_userinfo()
+    head = binary_part(url, 0, min(byte_size(url), 200))
+    head = with {:incomplete, valid, _rest} <- :unicode.characters_to_binary(head), do: valid
+    Error.new(:invalid_api_root, cause: %{api_root: head})
+  end
+
   # The credentials do not go to another scheme, host or port, which wins over a URL
   # that cannot be used in itself: malformed, not secure, or with a query or a fragment.
   defp put_default(client, url, default) do

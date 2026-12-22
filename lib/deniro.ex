@@ -110,14 +110,18 @@ defmodule Deniro do
 
     * `:not_taxii_endpoint` - a reply is neither discovery nor an API root
     * `:no_default_api_root` - discovery has no `default`. The `cause` has its `api_roots`,
-      as absolute URLs: build a client with the one to use as `:api_root`
+      resolved against the URL but not otherwise checked: they can be on another host, or
+      malformed, or not URLs at all, and those that are not strings are left out. To use one,
+      pass it to `open/2`, which checks it. If it is on another host, the credentials go
+      there, which is the caller's choice
     * `:api_root_elsewhere` - the `default` is on another scheme, host or port. It is not
       requested, because the credentials only go where the URL given does
     * `:invalid_api_root` - the `default` cannot be used in itself: it is not a string, or is
-      malformed, or has credentials, a query or a fragment. It is not requested either
+      over 2,048 bytes, or is malformed, or has credentials, a query or a fragment. It is not
+      requested either
+    * `:unsupported_taxii_version` - the `versions` of the API root have no TAXII 2.1
 
   URLs in the `cause` of these errors have no credentials, even if the server sent some.
-    * `:unsupported_taxii_version` - the `versions` of the API root have no TAXII 2.1
   """
   @spec open(String.t(), keyword()) :: result(Client.t())
   defdelegate open(url, options \\ []), to: V21
