@@ -110,6 +110,7 @@ defmodule Deniro.ErrorTest do
           %Error{reason: :unsupported_taxii_version, cause: [long]},
           %Error{reason: :not_taxii_endpoint, cause: %{url: long}},
           %Error{reason: :api_root_elsewhere, cause: %{api_root: long}},
+          %Error{reason: :invalid_api_root, cause: %{api_root: long}},
           %Error{
             reason: :timeout,
             cause: %{

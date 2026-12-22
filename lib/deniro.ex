@@ -111,8 +111,12 @@ defmodule Deniro do
     * `:not_taxii_endpoint` - a reply is neither discovery nor an API root
     * `:no_default_api_root` - discovery has no `default`. The `cause` has its `api_roots`,
       as absolute URLs: build a client with the one to use as `:api_root`
-    * `:api_root_elsewhere` - the `default` is on another scheme, host or port, or not secure.
-      It is not requested, because the credentials only go where the URL given does
+    * `:api_root_elsewhere` - the `default` is on another scheme, host or port. It is not
+      requested, because the credentials only go where the URL given does
+    * `:invalid_api_root` - the `default` cannot be used in itself: it is not a string, or is
+      malformed, or has credentials, a query or a fragment. It is not requested either
+
+  URLs in the `cause` of these errors have no credentials, even if the server sent some.
     * `:unsupported_taxii_version` - the `versions` of the API root have no TAXII 2.1
   """
   @spec open(String.t(), keyword()) :: result(Client.t())
@@ -375,8 +379,8 @@ defmodule Deniro do
 
   Each wait is between half and all of the interval, so that clients do not poll together.
   A request that fails, after its retries, ends the wait with its error. A retry whose wait
-  would end after the timeout is not made. A request in progress is not stopped at the
-  timeout, so a slow server makes it end later.
+  would end after the timeout is not made. The timeout is best effort: no wait passes it, but a
+  request in progress is not stopped, so a slow server makes it end later.
   """
   @spec await_status(Client.t(), status_id :: String.t(), keyword()) :: result(Status.t())
   defdelegate await_status(client, status_id, options \\ []), to: V21
