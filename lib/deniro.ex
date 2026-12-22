@@ -57,9 +57,9 @@ defmodule Deniro do
   again: deduplicate by `id` and version, the `modified` of an object or the `version` of
   a manifest record. A server with coarser dates than microseconds repeats more.
 
-  A server that sends `more` without `next` is followed with `added_after`, which can skip
-  objects within the stream itself (see `stream_objects/3`). The cursor does not bring those
-  back.
+  **Objects can be lost without an error.** A server that sends `more` without `next` is
+  followed with `added_after`, which can skip objects within the stream itself (see
+  `stream_objects/3`). The cursor does not bring those back.
 
   ## Telemetry
 
@@ -262,10 +262,10 @@ defmodule Deniro do
   **Raises `Deniro.Error`** while it is consumed if a request fails. The pages before
   that one were already emitted.
 
-  If a server has more pages but sends no `next`, the stream continues with
-  `:added_after` set to the `date_added_last` of the page, as section 3.5 describes. Objects
-  that were added at that same instant but did not fit in the page are then
-  skipped, which a larger `:limit` makes less likely. If there is no such
+  **Objects can be lost without an error.** If a server has more pages but sends no `next`,
+  the stream continues with `:added_after` set to the `date_added_last` of the page, as
+  section 3.5 describes. Objects that were added at that same instant but did not fit in the
+  page are then skipped, which a larger `:limit` makes less likely. If there is no such
   date either the error is `:missing_cursor`. If the server repeats a page, sends 10 in a
   row without objects, or a date that is not later than the last one, it is
   `:pagination_loop`.
@@ -345,7 +345,8 @@ defmodule Deniro do
 
   Each wait is between half and all of the interval, so that clients do not poll together.
   A request that fails, after its retries, ends the wait with its error. A retry whose wait
-  would end after the timeout is not made.
+  would end after the timeout is not made. A request in progress is not stopped at the
+  timeout, so a slow server makes it end later.
   """
   @spec await_status(Client.t(), status_id :: String.t(), keyword()) :: result(Status.t())
   defdelegate await_status(client, status_id, options \\ []), to: V21

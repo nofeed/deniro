@@ -10,17 +10,17 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
-- deniro makes the retries of a request itself, instead of `Req`, so that it can count their waits.
-  It applies the same options of `Req` in `:req_options`: `:max_retries`, `:retry_delay`, `:retry`
-  and `:retry_log_level`. Values that deniro cannot apply now raise `ArgumentError` when
-  `Deniro.Client.new/1` is called: a `:retry` that is not a function of 2 arguments or `false`
-  (such as `:transient`), a `:retry_delay` that is not a non-negative integer or a function of 1
-  argument, a `:max_retries` that is not a non-negative integer, and a `:retry_log_level` that is
-  not a level of `Logger` or `false`. A `:retry` function may return `{:delay, milliseconds}` with
-  `:retry_delay` set, which `Req` refused. A `:retry` function no longer sees the private
-  `:req_retry_count` of `Req`, which stays 0. The log line of a retry names the status, or only
-  the kind of exception.
-- `telemetry` 1.3 or later is required, for the `attempts` measurement.
+- **Breaking:** deniro makes the retries of a request itself, instead of `Req`, so that it can count
+  their waits. It applies the same options of `Req` in `:req_options`: `:max_retries`,
+  `:retry_delay`, `:retry` and `:retry_log_level`. Values that deniro cannot apply now raise
+  `ArgumentError` when `Deniro.Client.new/1` is called: a `:retry` that is not a function of 2
+  arguments or `false` (such as `:transient`), a `:retry_delay` that is not a non-negative integer
+  or a function of 1 argument, a `:max_retries` that is not a non-negative integer, and a
+  `:retry_log_level` that is not a level of `Logger` or `false`. A `:retry` function may return
+  `{:delay, milliseconds}` with `:retry_delay` set, which `Req` refused. A custom `:retry` function
+  no longer sees how many retries were made: the private `:req_retry_count` of `Req` in the request
+  it gets stays 0. The log line of a retry names the status, or only the kind of exception.
+- **Breaking:** `telemetry` 1.3 or later is required, for the `attempts` measurement.
 - The cursor to save is `Deniro.cursor/1` of a page, after each page, instead of the last
   `date_added_last` once the stream ends. Objects added at the instant of the cursor come again
   when the stream resumes: deduplicate by `id` and version. A stream from a server that sends
@@ -42,6 +42,13 @@ All notable changes to this project are documented here. The format is based on
   number of the `attempt` to come, and `attempts` in the measurements of `stop`.
 - Property tests, with `stream_data`, of paging against a model server, resuming, filters,
   retries and waits, writing, decoding and error messages. `PROPERTY_RUNS` sets the runs of each.
+
+### Known limitations
+
+- A stream from a server that sends `more` without `next` skips objects added at the same instant
+  as the last object of a page, without an error.
+- `Deniro.await_status/3` does not stop a request in progress at its timeout, so a slow server
+  makes it end later.
 
 ## [0.3.1] - 2026-12-21
 

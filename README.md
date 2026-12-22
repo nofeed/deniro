@@ -61,8 +61,12 @@ end)
 
 The cursor is a microsecond before the page's `date_added_last`, because the next page can have
 objects added at that same instant. Those come again when the stream resumes, so deduplicate by
-`id` and version (`modified`, or `version` in a manifest). With a server that sends `more` without
-`next`, a stream can still skip objects within itself, see [Servers in practice](#servers-in-practice).
+`id` and version (`modified`, or `version` in a manifest).
+
+> **Warning: objects can be lost without an error.** With a server that sends `more` without
+> `next`, a stream continues with `added_after`, and skips objects added at the same instant as
+> the last object of a page. The cursor does not bring them back. A larger `:limit` makes this
+> less likely. See [Known limitations](#known-limitations).
 
 ### Politeness
 
@@ -267,6 +271,15 @@ MITRE's [public server](https://github.com/mitre-attack/attack-workbench-taxii-s
 allows 50 requests every 10 minutes. A `:page_interval` of 12 seconds spaces the pages of a stream
 at that rate, but retries and other calls count too.
 
+## Known limitations
+
+These are planned for 0.5:
+
+- **Skipped objects.** With a server that sends `more` without `next`, streams skip objects added
+  at the same instant as the last object of a page, and report no error.
+- **`Deniro.await_status/3` can end after its timeout.** The timeout bounds the waits between
+  requests and before retries, not a request in progress, so a slow server makes it end later.
+
 ## Versions
 
 The library follows semantic versioning and stays on 0.x until it covers the whole specification.
@@ -289,9 +302,12 @@ optional, TAXII 2.1 is the target (2.0 only on demand), and secrets never leave 
   cap per stream; a documented way to resume from `date_added_last`. No client-wide rate limiter:
   that needs shared state, which belongs to the caller. Telemetry counts the attempts of a
   request.
-- **0.5, interoperability**: tests against more servers than medallion and MITRE, with each quirk
-  as a test; strict JSON with the callbacks of `:json.decode/3`, so that an object with a repeated
-  key goes to `errors` when a decoder is given; TAXII 2.0, read only, if a feed needs it.
+- **0.5, interoperability**: first, streams from servers that send `more` without `next` stop
+  skipping objects, also when a whole page of objects shares one timestamp, without looping; and
+  `await_status/3` does not end after its timeout. Then tests against more servers than
+  medallion and MITRE, with each quirk as a test; strict JSON with the callbacks of
+  `:json.decode/3`, so that an object with a repeated key goes to `errors` when a decoder is
+  given; TAXII 2.0, read only, if a feed needs it.
 - **0.6, large pages**: envelopes are parsed as they arrive, so the peak memory of a page follows
   its objects rather than its size.
 - **0.9, release candidate**: the API is reviewed and frozen, anything deprecated is removed, a
