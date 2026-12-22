@@ -113,6 +113,20 @@ defmodule Deniro.WriteTest do
       refute_received {:request, _, _, _, _, _}
     end
 
+    test "an object too large on its own is the first one, with its index" do
+      objects = [object(1), object(2, 100), object(3, 100), object(2, 100)]
+      limit = envelope_size([object(2, 100)]) - 1
+
+      assert {:error, %Error{cause: %{id: "x-thing--2", index: 1}}} =
+               Deniro.add_objects(client(), "c", objects, max_content_length: limit)
+
+      # Without an id, the index tells which one it is.
+      objects = [object(1), Map.delete(object(2, 200), "id")]
+
+      assert {:error, %Error{cause: %{id: nil, index: 1}}} =
+               Deniro.add_objects(client(), "c", objects, max_content_length: limit)
+    end
+
     test "the message of an object too large names no source of the limit" do
       objects = [object(1, 100)]
       limit = envelope_size(objects) - 1

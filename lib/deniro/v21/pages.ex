@@ -2,7 +2,7 @@ defmodule Deniro.V21.Pages do
   @moduledoc false
   # Pagination (section 3.5).
 
-  alias Deniro.{Envelope, Error, Manifest, Timestamp}
+  alias Deniro.{Client, Clock, Envelope, Error, Manifest, Timestamp}
 
   @type page :: Envelope.t() | Manifest.t()
 
@@ -10,24 +10,62 @@ defmodule Deniro.V21.Pages do
   @max_empty_pages 10
 
   @doc """
-  Streams the pages that `fetch` returns for the options, raising its errors.
+  Streams the pages that `fetch` returns for the client and options, raising its errors.
 
-  `fetch` also returns the body of the response, to recognise a page that repeats.
+  Takes `:page_interval` and `:max_retry_wait`, which default to the client's. Each time
+  the stream is run, it counts its retry waits from 0. `fetch` also returns the body of
+  the response, to recognise a page that repeats.
   """
-  @spec stream(keyword(), (keyword() -> {:ok, {page(), binary()}} | {:error, Error.t()})) ::
-          Enumerable.t()
-  def stream(options, fetch) do
-    Stream.unfold({{:ok, options}, MapSet.new(), 0}, fn
-      {:done, _seen, _empty} ->
-        nil
+  @spec stream(
+          Client.t(),
+          keyword(),
+          (Client.t(), keyword() -> {:ok, {page(), binary()}} | {:error, Error.t()})
+        ) :: Enumerable.t()
+  def stream(client, options, fetch) do
+    # Only the values of the call are checked: the client's were when it was built.
+    {interval, options} = Keyword.pop(options, :page_interval)
+    {max, options} = Keyword.pop(options, :max_retry_wait)
+    interval = if interval, do: Client.check_page_interval!(interval), else: client.page_interval
+    max = if max, do: Client.check_max_retry_wait!(max), else: client.max_retry_wait
 
-      {options, seen, empty} ->
-        options = Error.unwrap!(options)
-        {page, body} = options |> fetch.() |> Error.unwrap!()
-        seen = check_new!(seen, page, body)
-        empty = if page.objects == [], do: empty + 1, else: 0
-        {page, {next_options(page, options, empty), seen, empty}}
-    end)
+    Stream.resource(
+      fn ->
+        waits = {:counters.new(1, []), max}
+
+        client = %{
+          client
+          | request: Req.Request.put_private(client.request, :deniro_waits, waits)
+        }
+
+        {client, {:ok, options}, MapSet.new(), 0, nil}
+      end,
+      fn
+        {_client, :done, _seen, _empty, _started} = state ->
+          {:halt, state}
+
+        {client, options, seen, empty, previous} ->
+          options = Error.unwrap!(options)
+          started = pause(client.request, previous, interval)
+          {page, body} = client |> fetch.(options) |> Error.unwrap!()
+          seen = check_new!(seen, page, body)
+          empty = if page.objects == [], do: empty + 1, else: 0
+          {[page], {client, next_options(page, options, empty), seen, empty, started}}
+      end,
+      fn _state -> :ok end
+    )
+  end
+
+  # Waits until the interval has passed since the start of the previous page, not counting
+  # its waits for retries. Returns the start of this page, with the waits so far.
+  defp pause(request, previous, interval) do
+    {counter, _max} = Req.Request.get_private(request, :deniro_waits)
+
+    with {started, waited} <- previous do
+      wait = started + interval + :counters.get(counter, 1) - waited - Clock.now(request)
+      if wait > 0, do: Clock.sleep(request, wait)
+    end
+
+    {Clock.now(request), :counters.get(counter, 1)}
   end
 
   defp next_options(%{more: false}, _options, _empty), do: :done

@@ -34,7 +34,7 @@ defmodule Deniro.Client do
   alias Deniro.{Auth, Decoder, Options, Retry}
 
   @enforce_keys [:url, :request]
-  defstruct [:url, :api_root, :decoder, :request, :max_body_size]
+  defstruct [:url, :api_root, :decoder, :request, :max_body_size, :page_interval, :max_retry_wait]
 
   @typedoc """
   The credentials to send.
@@ -60,7 +60,9 @@ defmodule Deniro.Client do
           api_root: String.t() | nil,
           decoder: Decoder.t() | nil,
           request: Req.Request.t(),
-          max_body_size: pos_integer() | :infinity
+          max_body_size: pos_integer() | :infinity,
+          page_interval: non_neg_integer(),
+          max_retry_wait: non_neg_integer() | :infinity
         }
 
   @user_agent "deniro/#{Mix.Project.config()[:version]}"
@@ -81,6 +83,8 @@ defmodule Deniro.Client do
     * `:max_retry_after` - the longest `Retry-After` to wait for, in milliseconds.
       A response that asks for more is an error, with the wait in `retry_after`.
       Defaults to 60 seconds
+    * `:page_interval` and `:max_retry_wait` - the defaults of the streams'
+      options, see `Deniro.stream_objects/3`
     * `:max_body_size` - the largest response body to accept, in bytes, or `:infinity`. A
       larger one is an error, `:response_too_large`. Defaults to 128 MB (134,217,728 bytes).
       Reading a page takes about 10 times its size in memory at its peak, and about 20 times
@@ -91,8 +95,16 @@ defmodule Deniro.Client do
         to more than `:max_body_size`
       * `:into` and `:decode_body` - the client collects and decodes the body itself
 
-  `Req` retries requests that fail in a way that may be temporary, 3 times by default. To
-  change that, pass its `:max_retries`, `:retry_delay` or `:retry` in `:req_options`.
+  Requests that fail in a way that may be temporary are retried 3 times by default. To
+  change that, pass the options of `Req` in `:req_options`, which deniro applies itself:
+
+    * `:max_retries` - a non-negative integer
+    * `:retry_delay` - the wait in milliseconds, or a function of the retry count (0, 1, …)
+      that returns it
+    * `:retry` - a function of the request and the response or exception, which returns
+      a boolean or `{:delay, milliseconds}`, or `false` for no retries. The atoms of
+      `Req`, such as `:transient`, raise `ArgumentError`
+    * `:retry_log_level` - the level of the log line for each retry, or `false`
 
   For any other authentication scheme, pass a `Req` plugin that adds a request step:
 
@@ -109,6 +121,8 @@ defmodule Deniro.Client do
         :decoder,
         max_retry_after: to_timeout(second: 60),
         max_body_size: 128 * 1024 * 1024,
+        page_interval: 0,
+        max_retry_wait: :infinity,
         req_options: []
       ])
 
@@ -124,7 +138,9 @@ defmodule Deniro.Client do
       url: validate_url!(options[:url]),
       decoder: Decoder.validate!(options[:decoder]),
       request: options |> request() |> Auth.add(options[:auth]),
-      max_body_size: options[:max_body_size]
+      max_body_size: options[:max_body_size],
+      page_interval: check_page_interval!(options[:page_interval]),
+      max_retry_wait: check_max_retry_wait!(options[:max_retry_wait])
     }
 
     if options[:api_root] == nil, do: client, else: put_api_root(client, options[:api_root])
@@ -147,6 +163,22 @@ defmodule Deniro.Client do
 
   def put_api_root(%__MODULE__{}, _api_root),
     do: raise(ArgumentError, "expected :api_root to be a string")
+
+  # The options of streams, which they also take for one call.
+  @doc false
+  @spec check_page_interval!(term()) :: non_neg_integer()
+  def check_page_interval!(interval) when is_integer(interval) and interval >= 0, do: interval
+
+  def check_page_interval!(_interval),
+    do: raise(ArgumentError, "expected :page_interval to be a non-negative integer")
+
+  @doc false
+  @spec check_max_retry_wait!(term()) :: non_neg_integer() | :infinity
+  def check_max_retry_wait!(max) when (is_integer(max) and max >= 0) or max == :infinity,
+    do: max
+
+  def check_max_retry_wait!(_max),
+    do: raise(ArgumentError, "expected :max_retry_wait to be a non-negative integer or :infinity")
 
   @doc false
   @spec discovery_url(t()) :: URI.t()
@@ -230,17 +262,37 @@ defmodule Deniro.Client do
   defp request(options) do
     max_retry_after = options[:max_retry_after]
 
-    Req.new(
-      [
-        user_agent: @user_agent,
-        retry: fn
-          %{method: :post}, result -> Retry.retry_post?(result, max_retry_after)
-          _request, result -> Retry.retry?(result, max_retry_after)
-        end
-      ],
-      options[:req_options]
-    )
+    request =
+      Req.new(
+        [
+          user_agent: @user_agent,
+          retry: fn
+            %{method: :post}, result -> Retry.retry_post?(result, max_retry_after)
+            _request, result -> Retry.retry?(result, max_retry_after)
+          end
+        ],
+        options[:req_options]
+      )
+
+    for {name, expected} <- [
+          retry: "a function of 2 arguments or false",
+          retry_delay: "a non-negative integer or a function of 1 argument",
+          max_retries: "a non-negative integer",
+          retry_log_level: "a level of Logger or false"
+        ],
+        Req.Request.fetch_option(request, name) != :error,
+        not retry_option?(name, Req.Request.get_option(request, name)),
+        do: raise(ArgumentError, "expected #{inspect(name)} to be #{expected}")
+
+    request
   end
+
+  defp retry_option?(:retry, retry), do: retry == false or is_function(retry, 2)
+  defp retry_option?(:max_retries, max), do: is_integer(max) and max >= 0
+  defp retry_option?(:retry_log_level, level), do: level == false or level in Logger.levels()
+
+  defp retry_option?(:retry_delay, delay),
+    do: (is_integer(delay) and delay >= 0) or is_function(delay, 1)
 
   defimpl Inspect do
     import Inspect.Algebra

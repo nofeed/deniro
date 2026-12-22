@@ -6,6 +6,50 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
+### Changed
+
+- **Breaking:** deniro makes the retries of a request itself, instead of `Req`, so that it can count
+  their waits. It applies the same options of `Req` in `:req_options`: `:max_retries`,
+  `:retry_delay`, `:retry` and `:retry_log_level`. Values that deniro cannot apply now raise
+  `ArgumentError` when `Deniro.Client.new/1` is called: a `:retry` that is not a function of 2
+  arguments or `false` (such as `:transient`), a `:retry_delay` that is not a non-negative integer
+  or a function of 1 argument, a `:max_retries` that is not a non-negative integer, and a
+  `:retry_log_level` that is not a level of `Logger` or `false`. A `:retry` function may return
+  `{:delay, milliseconds}` with `:retry_delay` set, which `Req` refused. A custom `:retry` function
+  no longer sees how many retries were made: the private `:req_retry_count` of `Req` in the request
+  it gets stays 0. The log line of a retry names the status, or only the kind of exception.
+- **Breaking:** `telemetry` 1.3 or later is required, for the `attempts` measurement.
+- The cursor to save is `Deniro.cursor/1` of a page, after each page, instead of the last
+  `date_added_last` once the stream ends. Objects added at the instant of the cursor come again
+  when the stream resumes: deduplicate by `id` and version. A stream from a server that sends
+  `more` without `next` can still skip objects within the stream itself, as before.
+- The `cause` of `:request_too_large` for an object too large on its own also has its `index` in
+  the list.
+- A `Retry-After` with a sign, such as `+5`, is not valid, as RFC 9110 says. It was read as a
+  number of seconds.
+
+### Added
+
+- `:page_interval`, for streams and as a default on the client: the least time from the start of
+  one page request to the start of the next. Waits for retries do not count. Defaults to 0.
+- `:max_retry_wait`, for streams and as a default on the client: the most time a stream waits for
+  retries. When the next wait would pass it, the error is `:retry_wait_exhausted`, whose `cause`
+  is `%{waited: ms, max: ms, error: last_error}`. Defaults to `:infinity`.
+- `Deniro.cursor/1`: a microsecond before the `date_added_last` of a page.
+- Telemetry: a `[:deniro, :request, :retry]` event before each retry, with the `delay` and the
+  number of the `attempt` to come, and `attempts` in the measurements of `stop`.
+- Property tests, with `stream_data`, of paging against a model server, resuming, filters,
+  retries and waits, writing, decoding and error messages. `PROPERTY_RUNS` sets the runs of each.
+
+### Known limitations
+
+- A stream from a server that sends `more` without `next` skips objects added at the same instant
+  as the last object of a page, without an error.
+- `Deniro.await_status/3` does not stop a request in progress at its timeout, so a slow server
+  makes it end later.
+
 ## [0.3.1] - 2026-12-21
 
 ### Fixed
@@ -166,7 +210,8 @@ not valid, so the request is not retried.
   that cannot be decoded.
 - Retries that respect `Retry-After`, up to a limit, and telemetry events.
 
-[Unreleased]: https://github.com/nofeed/deniro/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/nofeed/deniro/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/nofeed/deniro/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/nofeed/deniro/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/nofeed/deniro/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/nofeed/deniro/compare/v0.2.0...v0.2.1

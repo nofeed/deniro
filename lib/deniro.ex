@@ -41,31 +41,36 @@ defmodule Deniro do
 
   ## Following a feed
 
-  `stream_objects/3` fetches the pages of a collection as they are needed. Keep the
-  last `date_added_last`, save it once the stream ends, and pass it as `:added_after`
-  the next time:
-
-      cursor = load_cursor()
+  `stream_objects/3` fetches the pages of a collection as they are needed. After each
+  page, save `cursor/1` of it, and pass the last one saved as `:added_after` the next time,
+  even after a failure:
 
       client
-      |> Deniro.stream_objects(collection_id, added_after: cursor)
-      |> Enum.reduce(cursor, fn envelope, cursor ->
+      |> Deniro.stream_objects(collection_id, added_after: load_cursor())
+      |> Enum.each(fn envelope ->
         store(envelope.objects)
-        envelope.date_added_last || cursor
+        if cursor = Deniro.cursor(envelope), do: save_cursor(cursor)
       end)
-      |> save_cursor()
 
-  Do not save it after every page. Objects of the next page can have the same date, and
-  would be skipped if the program stopped in between. After a failure, the next run gets
-  the same objects again, so storing an object twice has to be harmless.
+  The cursor is a microsecond before the `date_added_last` of the page, because the next
+  page can have objects added at that same instant. So the objects of that instant come
+  again: deduplicate by `id` and version, the `modified` of an object or the `version` of
+  a manifest record. A server with coarser dates than microseconds repeats more.
+
+  **Objects can be lost without an error.** A server that sends `more` without `next` is
+  followed with `added_after`, which can skip objects within the stream itself (see
+  `stream_objects/3`). The cursor does not bring those back.
 
   ## Telemetry
 
   Every request is a `:telemetry.span/3`, including its retries:
 
     * `[:deniro, :request, :start]` - metadata: `method`, `host` and `path`
-    * `[:deniro, :request, :stop]` - measurements: `duration`; metadata: `method`, `host`,
-      `path` and `status`, which is `nil` if there was no response
+    * `[:deniro, :request, :retry]` - before each retry. Measurements: `delay`, the wait in
+      milliseconds; metadata: `method`, `host`, `path`, `status` of the failed attempt
+      (`nil` without a response) and `attempt`, the number of the one to come: 2, 3, …
+    * `[:deniro, :request, :stop]` - measurements: `duration` and `attempts`; metadata:
+      `method`, `host`, `path` and `status`, which is `nil` if there was no response
     * `[:deniro, :request, :exception]` - when a request raises, such as in a custom
       `Req` step. Measurements: `duration`; metadata: `method`, `host`, `path`, `kind`,
       `reason` and `stacktrace`
@@ -242,15 +247,25 @@ defmodule Deniro do
 
   Takes the options of `get_objects/3`. Pages are fetched when they are needed,
   so `Stream.take/2` stops the requests. For a stream of objects, use
-  `Stream.flat_map(& &1.objects)`.
+  `Stream.flat_map(& &1.objects)`. To resume a stream later, see
+  [Following a feed](#module-following-a-feed).
+
+  Also takes these options, in milliseconds, which default to the client's:
+
+    * `:page_interval` - the least time from the start of one page request to the start of
+      the next, waited in the caller's process. Waits for retries in between do not count.
+      Defaults to 0
+    * `:max_retry_wait` - the most time the stream waits for retries, `Retry-After` and
+      backoff together, or `:infinity`, the default. A retry that would wait longer is not
+      made, and the error is `:retry_wait_exhausted`, with the error of the last attempt
 
   **Raises `Deniro.Error`** while it is consumed if a request fails. The pages before
   that one were already emitted.
 
-  If a server has more pages but sends no `next`, the stream continues with
-  `:added_after` set to the `date_added_last` of the page, as section 3.5 describes. Objects
-  that were added at that same instant but did not fit in the page are then
-  skipped, which a larger `:limit` makes less likely. If there is no such
+  **Objects can be lost without an error.** If a server has more pages but sends no `next`,
+  the stream continues with `:added_after` set to the `date_added_last` of the page, as
+  section 3.5 describes. Objects that were added at that same instant but did not fit in the
+  page are then skipped, which a larger `:limit` makes less likely. If there is no such
   date either the error is `:missing_cursor`. If the server repeats a page, sends 10 in a
   row without objects, or a date that is not later than the last one, it is
   `:pagination_loop`.
@@ -262,12 +277,29 @@ defmodule Deniro do
   @doc """
   Streams the pages of a manifest, as `Deniro.Manifest` structs.
 
-  Takes the options of `get_manifest/3`. **Raises `Deniro.Error`** while it is consumed if a
-  request fails, and follows pages as `stream_objects/3` does.
+  Takes the options of `get_manifest/3`, and `:page_interval` and `:max_retry_wait`.
+  **Raises `Deniro.Error`** while it is consumed if a request fails, and follows pages as
+  `stream_objects/3` does.
   """
   @spec stream_manifest(Client.t(), collection_id :: String.t(), keyword()) ::
           Enumerable.t(Manifest.t())
   defdelegate stream_manifest(client, collection_id, options \\ []), to: V21
+
+  @doc """
+  The value to save after a page, to resume a stream from it with `:added_after`: a
+  microsecond before its `date_added_last`, or `nil` if the server sent no date.
+
+  Objects added at that instant come again when the stream resumes, so deduplicate by
+  `id` and version. See [Following a feed](#module-following-a-feed).
+
+      iex> Deniro.cursor(%Deniro.Envelope{date_added_last: ~U[2026-01-01 00:00:00.000000Z]})
+      ~U[2025-12-31 23:59:59.999999Z]
+      iex> Deniro.cursor(%Deniro.Manifest{date_added_last: nil})
+      nil
+  """
+  @spec cursor(Envelope.t() | Manifest.t()) :: DateTime.t() | nil
+  def cursor(%{date_added_last: nil}), do: nil
+  def cursor(%{date_added_last: %DateTime{} = last}), do: DateTime.add(last, -1, :microsecond)
 
   @doc """
   Adds objects to a collection (section 5.5).
@@ -313,7 +345,8 @@ defmodule Deniro do
 
   Each wait is between half and all of the interval, so that clients do not poll together.
   A request that fails, after its retries, ends the wait with its error. A retry whose wait
-  would end after the timeout is not made.
+  would end after the timeout is not made. A request in progress is not stopped at the
+  timeout, so a slow server makes it end later.
   """
   @spec await_status(Client.t(), status_id :: String.t(), keyword()) :: result(Status.t())
   defdelegate await_status(client, status_id, options \\ []), to: V21
