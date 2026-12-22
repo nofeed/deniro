@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-22
+
+### Fixed
+
+- Streams from a server that sends `more` without `next` no longer skip the objects added at
+  the instant that ends a page and did not fit in it. They continue from `Deniro.cursor/1` of
+  the page, so those objects come again. If the last date of a page is not later than that of
+  the page before, the error is `:pagination_loop` with `cause: {:same_instant, date}`, rather
+  than skip the rest of that instant: either the page is all one instant, or the server ignores
+  `added_after`. This replaces the cause `:date_not_later`. **Behaviour change:** such a stream
+  can repeat objects at page boundaries, and can fail with `:same_instant`, which a larger
+  `:limit` gets past when the page is all one instant. With `limit: 1` it always fails if there
+  is more than one page.
+- A custom `:retry` function sees the retries made so far in the private `:req_retry_count` of
+  the request it gets, 0 for the first failure. In 0.4.0 it was not set.
+  **Behaviour change:** a `:retry` function that reads it gets a number instead of `nil`.
+
+### Known limitations
+
+- `Deniro.await_status/3` still does not stop a request in progress at its timeout, so a slow
+  server makes it end later. It is planned for 0.5.
+
 ## [0.4.0] - 2026-12-21
 
 ### Changed
@@ -210,7 +232,8 @@ not valid, so the request is not retried.
   that cannot be decoded.
 - Retries that respect `Retry-After`, up to a limit, and telemetry events.
 
-[Unreleased]: https://github.com/nofeed/deniro/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/nofeed/deniro/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/nofeed/deniro/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/nofeed/deniro/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/nofeed/deniro/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/nofeed/deniro/compare/v0.2.1...v0.3.0

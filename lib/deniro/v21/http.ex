@@ -72,7 +72,10 @@ defmodule Deniro.V21.HTTP do
   # A retry has to be wanted, be one of `:max_retries`, end before the deadline of
   # `Deniro.await_status/3`, and fit in the `:max_retry_wait` of a stream.
   defp retry(request, retries, answer, attempt) do
-    with retry when retry not in [false, nil] <- retries.retry && retries.retry.(request, answer),
+    # The retries made so far, which a `:retry` function written for `Req` may read.
+    counted = Req.Request.put_private(request, :req_retry_count, attempt - 1)
+
+    with retry when retry not in [false, nil] <- retries.retry && retries.retry.(counted, answer),
          true <- attempt <= retries.max_retries,
          delay = delay(retry, retries.retry_delay, answer, attempt - 1),
          true <- in_time?(request, delay) do

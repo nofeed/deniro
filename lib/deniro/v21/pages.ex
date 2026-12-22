@@ -37,19 +37,27 @@ defmodule Deniro.V21.Pages do
           | request: Req.Request.put_private(client.request, :deniro_waits, waits)
         }
 
-        {client, {:ok, options}, MapSet.new(), 0, nil}
+        # The first page has to be later than the caller's `:added_after`.
+        previous_last =
+          case Timestamp.parse(options[:added_after]) do
+            {:ok, date} -> date
+            :error -> nil
+          end
+
+        {client, {:ok, options}, MapSet.new(), 0, nil, previous_last}
       end,
       fn
-        {_client, :done, _seen, _empty, _started} = state ->
+        {_client, :done, _seen, _empty, _started, _previous_last} = state ->
           {:halt, state}
 
-        {client, options, seen, empty, previous} ->
+        {client, options, seen, empty, previous, previous_last} ->
           options = Error.unwrap!(options)
           started = pause(client.request, previous, interval)
           {page, body} = client |> fetch.(options) |> Error.unwrap!()
-          seen = check_new!(seen, page, body)
           empty = if page.objects == [], do: empty + 1, else: 0
-          {[page], {client, next_options(page, options, empty), seen, empty, started}}
+          next = next_options(page, options, empty, previous_last)
+          seen = check_new!(seen, page, body, next)
+          {[page], {client, next, seen, empty, started, page.date_added_last}}
       end,
       fn _state -> :ok end
     )
@@ -68,38 +76,41 @@ defmodule Deniro.V21.Pages do
     {Clock.now(request), :counters.get(counter, 1)}
   end
 
-  defp next_options(%{more: false}, _options, _empty), do: :done
+  defp next_options(%{more: false}, _options, _empty, _previous_last), do: :done
 
-  defp next_options(_page, _options, @max_empty_pages),
+  defp next_options(_page, _options, @max_empty_pages, _previous_last),
     do: Error.new(:pagination_loop, cause: {:empty_pages, @max_empty_pages})
 
-  defp next_options(%{next: next}, options, _empty) when next not in [nil, ""],
+  defp next_options(%{next: next}, options, _empty, _previous_last) when next not in [nil, ""],
     do: {:ok, Keyword.put(options, :next, next)}
 
-  defp next_options(%{date_added_last: %DateTime{} = last}, options, _empty) do
-    if later?(last, options[:added_after]),
-      do: {:ok, options |> Keyword.delete(:next) |> Keyword.put(:added_after, last)},
-      else: Error.new(:pagination_loop, cause: :date_not_later)
+  # From the cursor, so that the objects of the last instant that did not fit come again.
+  # A page that is not later than the one before is all one instant, which a larger
+  # `:limit` can get past, or the server ignores `added_after`.
+  defp next_options(%{date_added_last: %DateTime{} = last} = page, options, _empty, before) do
+    if before == nil or DateTime.after?(last, before),
+      do:
+        {:ok, options |> Keyword.delete(:next) |> Keyword.put(:added_after, Deniro.cursor(page))},
+      else: Error.new(:pagination_loop, cause: {:same_instant, last})
   end
 
-  defp next_options(_page, _options, _empty), do: Error.new(:missing_cursor)
-
-  defp later?(_last, nil), do: true
-
-  defp later?(last, added_after) do
-    {:ok, previous} = Timestamp.parse(added_after)
-    DateTime.after?(last, previous)
-  end
+  defp next_options(_page, _options, _empty, _previous_last), do: Error.new(:missing_cursor)
 
   # Pages are compared, not cursors: a server may use the same `next` for every
   # page, as medallion does. Hashes keep a long stream from holding its pages. The
   # dates are part of a page, but come from the headers.
   #
-  # The last page cannot repeat one, as their `more` differs.
-  defp check_new!(seen, %{more: false}, _body), do: seen
+  # The last page cannot repeat one, as their `more` differs. Without `next`, a page that
+  # comes again is not later than the one before, and that error says why.
+  defp check_new!(seen, %{more: false}, _body, _next), do: seen
 
-  defp check_new!(seen, page, body) do
+  defp check_new!(seen, page, body, next) do
     key = {page.date_added_first, page.date_added_last, :crypto.hash(:sha256, body)}
-    if key in seen, do: raise(%Error{reason: :pagination_loop}), else: MapSet.put(seen, key)
+
+    cond do
+      key not in seen -> MapSet.put(seen, key)
+      match?({:error, %Error{cause: {:same_instant, _last}}}, next) -> Error.unwrap!(next)
+      true -> raise %Error{reason: :pagination_loop}
+    end
   end
 end

@@ -82,11 +82,11 @@ defmodule Deniro.StreamTest do
 
   test "continues with added_after without next, or with an empty one" do
     stub(fn
-      %{"added_after" => "2026-01-02T00:00:00.000000Z"} = query ->
+      %{"added_after" => "2026-01-01T23:59:59.999999Z"} = query ->
         refute is_map_key(query, "next")
         {page(["c"], []), []}
 
-      %{"added_after" => "2026-01-01T00:00:00.000000Z"} ->
+      %{"added_after" => "2025-12-31T23:59:59.999999Z"} ->
         {page(["b"], more: true, next: ""), last("2026-01-02T00:00:00.000000Z")}
 
       %{"next" => "start", "limit" => "1"} ->
@@ -95,6 +95,61 @@ defmodule Deniro.StreamTest do
 
     stream = Deniro.stream_objects(client(), "c", next: "start", limit: 1)
     assert stream |> Enum.to_list() |> ids() == ["a", "b", "c"]
+  end
+
+  describe "a server that sends more without next" do
+    # Serves `counts` objects at each instant, oldest first, `limit` at a time, without
+    # `next`. Each is also a manifest record.
+    defp without_next(counts, limit) do
+      objects =
+        for {count, instant} <- Enum.with_index(counts, 1), number <- 1..count do
+          date = "2026-01-01T00:00:0#{instant}.000000Z"
+          %{id: "o--#{instant}-#{number}", version: date, date_added: date}
+        end
+
+      stub(fn query ->
+        objects =
+          case query["added_after"] do
+            nil -> objects
+            date -> Enum.filter(objects, &(&1.date_added > date))
+          end
+
+        {page, rest} = Enum.split(objects, limit)
+
+        {%{objects: page, more: rest != []},
+         if(page == [], do: [], else: last(List.last(page).date_added))}
+      end)
+
+      Enum.map(objects, & &1.id)
+    end
+
+    test "repeats the objects of the instant that ends a page, and loses none" do
+      ids = without_next([4, 9, 9, 3], 10)
+
+      for {stream, id} <- [
+            {&Deniro.stream_objects/2, & &1["id"]},
+            {&Deniro.stream_manifest/2, & &1.id}
+          ] do
+        got = client() |> stream.("c") |> Enum.flat_map(& &1.objects) |> Enum.map(id)
+
+        assert MapSet.new(got) == MapSet.new(ids)
+      end
+
+      # The next page starts a microsecond before the instant that ended the last one.
+      assert_received {:query, %{"added_after" => "2026-01-01T00:00:01.999999Z"}}
+    end
+
+    test "fails when a whole page is one instant, rather than skip some of it" do
+      # The second page is the first again, when that is all one instant too.
+      for {counts, instant} <- [{[2, 15, 3], 2}, {[15], 1}],
+          stream <- [&Deniro.stream_objects/2, &Deniro.stream_manifest/2] do
+        without_next(counts, 10)
+        error = assert_raise Error, fn -> client() |> stream.("c") |> Stream.run() end
+        assert %{reason: :pagination_loop, cause: {:same_instant, last}} = error
+        assert last == DateTime.new!(~D[2026-01-01], Time.new!(0, 0, instant, {0, 6}))
+        assert Exception.message(error) =~ "larger :limit"
+      end
+    end
   end
 
   test "accepts a server that uses the same next for every page" do
@@ -182,6 +237,12 @@ defmodule Deniro.StreamTest do
 
       endless(&{page([&1], more: true), last("2026-01-01T00:00:00Z")})
       assert consume(pages()) == {[1, 2], :pagination_loop}
+    end
+
+    test "with the date that is not later in the cause" do
+      endless(&{page([&1], more: true), last("2026-01-01T00:00:0#{9 - &1}Z")})
+      error = assert_raise Error, fn -> Stream.run(pages()) end
+      assert error.cause == {:same_instant, ~U[2026-01-01 00:00:07Z]}
     end
 
     test "when the first date is not later than the caller's" do

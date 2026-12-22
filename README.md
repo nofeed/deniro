@@ -61,12 +61,8 @@ end)
 
 The cursor is a microsecond before the page's `date_added_last`, because the next page can have
 objects added at that same instant. Those come again when the stream resumes, so deduplicate by
-`id` and version (`modified`, or `version` in a manifest).
-
-> **Warning: objects can be lost without an error.** With a server that sends `more` without
-> `next`, a stream continues with `added_after`, and skips objects added at the same instant as
-> the last object of a page. The cursor does not bring them back. A larger `:limit` makes this
-> less likely. See [Known limitations](#known-limitations).
+`id` and version (`modified`, or `version` in a manifest). With a server that sends `more`
+without `next`, a stream repeats them itself, see [Servers in practice](#servers-in-practice).
 
 ### Politeness
 
@@ -255,9 +251,9 @@ Not every server follows the specification. This is what the library does about 
 |---|---|
 | Discovery under a path, such as `/api/services/taxii/v2/taxii/taxii2` (ThreatConnect) | Requested as given if the path of `:url` is a prefix and `/taxii2`. A `/taxii2` without a prefix is requested as `/taxii2/`, because servers redirect it. |
 | API roots on another host | An `ArgumentError`, because the credentials would go there. Build a client for that host. |
-| `more` without `next` | Streams continue with `added_after`. Objects added at the same instant as the last one of a page can be skipped, which a larger `:limit` makes less likely. Saving `Deniro.cursor/1` does not bring them back. |
+| `more` without `next` | Streams continue with `added_after` set to `Deniro.cursor/1` of the page, so the objects of its last instant come again. A page whose last date is not later than the page before is an error, `:pagination_loop` with `cause: {:same_instant, date}`, rather than skip the rest of that instant: either the page is all one instant, which a larger `:limit` gets past, or the server ignores `added_after`. |
 | The same `next` for every page (medallion) | Accepted. Only a page that repeats is an error, `:pagination_loop`. |
-| Pages that would never end: 10 in a row without objects, or a date that is not later than the last | An error, `:pagination_loop`. |
+| Pages that would never end: 10 in a row without objects | An error, `:pagination_loop`. |
 | `application/json`, `application/stix+json`, or no `version` in the media type | Accepted. |
 | TAXII 2.0 | An error, `:unsupported_taxii_version`. |
 | `X-TAXII-Date-Added-*` headers that are missing or not timestamps | The dates are `nil`. |
@@ -273,12 +269,9 @@ at that rate, but retries and other calls count too.
 
 ## Known limitations
 
-These are planned for 0.5:
-
-- **Skipped objects.** With a server that sends `more` without `next`, streams skip objects added
-  at the same instant as the last object of a page, and report no error.
 - **`Deniro.await_status/3` can end after its timeout.** The timeout bounds the waits between
   requests and before retries, not a request in progress, so a slow server makes it end later.
+  Planned for 0.5.
 
 ## Versions
 
@@ -302,12 +295,11 @@ optional, TAXII 2.1 is the target (2.0 only on demand), and secrets never leave 
   cap per stream; a documented way to resume from `date_added_last`. No client-wide rate limiter:
   that needs shared state, which belongs to the caller. Telemetry counts the attempts of a
   request.
-- **0.5, interoperability**: first, streams from servers that send `more` without `next` stop
-  skipping objects, also when a whole page of objects shares one timestamp, without looping; and
-  `await_status/3` does not end after its timeout. Then tests against more servers than
-  medallion and MITRE, with each quirk as a test; strict JSON with the callbacks of
-  `:json.decode/3`, so that an object with a repeated key goes to `errors` when a decoder is
-  given; TAXII 2.0, read only, if a feed needs it.
+- **0.5, interoperability**: first, `await_status/3` ends by its timeout also while a request is
+  in progress. Then tests against more servers than medallion and MITRE, with each quirk as a
+  test; strict JSON with the callbacks of `:json.decode/3`, so that an object with a
+  repeated key goes to `errors` when a decoder is given; TAXII 2.0, read only, if a feed needs
+  it.
 - **0.6, large pages**: envelopes are parsed as they arrive, so the peak memory of a page follows
   its objects rather than its size.
 - **0.9, release candidate**: the API is reviewed and frozen, anything deprecated is removed, a

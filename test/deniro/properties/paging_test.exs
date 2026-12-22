@@ -10,18 +10,16 @@ defmodule Deniro.Properties.PagingTest do
   defp keys(pages), do: for(page <- pages, object <- page.objects, do: ModelServer.key(object))
   defp keys_of(objects), do: Enum.map(objects, &ModelServer.key/1)
 
-  property "a stream returns every object once, also those added while it runs" do
+  property "with next, a stream returns every object once, also those added while it runs" do
     check all(
             objects <- objects(),
             additions <- additions(objects),
             page_size <- integer(1..6),
-            limit <- one_of([constant(nil), integer(1..6)]),
-            style <- member_of([:next, :added_after])
+            limit <- one_of([constant(nil), integer(1..6)])
           ) do
-      ModelServer.start(objects, page_size: page_size, style: style, additions: additions)
+      ModelServer.start(objects, page_size: page_size, style: :next, additions: additions)
       filter = ModelServer.filter([])
-      pages = Enum.to_list(stream(limit: limit))
-      got = keys(pages)
+      got = [limit: limit] |> stream() |> Enum.to_list() |> keys()
 
       assert got == Enum.uniq(got)
 
@@ -30,19 +28,42 @@ defmodule Deniro.Properties.PagingTest do
                MapSet.new(keys_of(ModelServer.select(ModelServer.objects(), filter)))
              )
 
-      lost = keys_of(ModelServer.select(objects, filter)) -- got
+      assert keys_of(ModelServer.select(objects, filter)) -- got == []
+    end
+  end
 
-      case style do
-        :next ->
-          assert lost == []
+  property "without next, a stream returns every object, or fails on a page of one instant" do
+    check all(
+            objects <- objects(),
+            additions <- additions(objects),
+            page_size <- integer(1..6),
+            limit <- one_of([constant(nil), integer(1..6)])
+          ) do
+      ModelServer.start(objects, page_size: page_size, style: :added_after, additions: additions)
+      filter = ModelServer.filter([])
 
-        # Objects added at the instant that ends a page, which did not fit in it.
-        :added_after ->
-          lasts = MapSet.new(pages, & &1.date_added_last)
+      result =
+        try do
+          {:ok, [limit: limit] |> stream() |> Enum.to_list() |> keys()}
+        rescue
+          error in Error -> error
+        end
 
-          for object <- ModelServer.select(objects, filter), ModelServer.key(object) in lost do
-            assert ModelServer.date(object.date_added) in lasts
-          end
+      case result do
+        {:ok, got} ->
+          all = MapSet.new(keys_of(ModelServer.select(ModelServer.objects(), filter)))
+          assert MapSet.subset?(MapSet.new(got), all)
+          assert keys_of(ModelServer.select(objects, filter)) -- got == []
+
+        # Only when a whole page was at that instant.
+        %Error{reason: :pagination_loop, cause: {:same_instant, last}} ->
+          at_last =
+            Enum.count(
+              ModelServer.select(ModelServer.objects(), filter),
+              &(ModelServer.date(&1.date_added) == last)
+            )
+
+          assert at_last >= min(page_size, limit || page_size)
       end
     end
   end
@@ -53,7 +74,8 @@ defmodule Deniro.Properties.PagingTest do
             style <- member_of(if ties, do: [:next], else: [:next, :added_after]),
             objects <- objects(ties: ties),
             additions <- additions(objects, versions: true),
-            page_size <- integer(1..6),
+            # Without next, a page of one object is all one instant.
+            page_size <- integer(if style == :next, do: 1..6, else: 2..6),
             stop_after <- integer(1..6)
           ) do
       options = [match: [version: :all]]
@@ -69,14 +91,19 @@ defmodule Deniro.Properties.PagingTest do
 
       assert MapSet.new(keys(before) ++ keys(resumed)) == MapSet.new(whole)
 
-      # Only objects added at the instant of the cursor's page come again.
+      # Only objects added at the instant of the cursor's page come again, and without next,
+      # those of the last instant of a page.
       read = keys(before) ++ keys(resumed)
 
       dates =
         Map.new(ModelServer.objects(), &{ModelServer.key(&1), ModelServer.date(&1.date_added)})
 
+      lasts = if style == :next, do: [], else: Enum.map(before ++ resumed, & &1.date_added_last)
+
+      allowed = if cursor, do: [DateTime.add(cursor, 1, :microsecond) | lasts], else: lasts
+
       for key <- read -- Enum.uniq(read) do
-        assert dates[key] == DateTime.add(cursor, 1, :microsecond)
+        assert dates[key] in allowed
       end
     end
   end
@@ -105,12 +132,13 @@ defmodule Deniro.Properties.PagingTest do
     end
   end
 
-  # Page n is dated n microseconds after the base, so `added_after` also gives the next.
+  # Page n is dated n microseconds after the base, so `added_after`, a microsecond before
+  # the date of a page, also gives the next.
   defp page_number(%{"next" => next}), do: String.to_integer(next)
 
   defp page_number(%{"added_after" => date}) do
     {:ok, date, 0} = DateTime.from_iso8601(date)
-    DateTime.diff(date, ModelServer.base(), :microsecond) + 1
+    DateTime.diff(date, ModelServer.base(), :microsecond) + 2
   end
 
   defp page_number(_query), do: 0

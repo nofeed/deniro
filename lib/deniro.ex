@@ -57,9 +57,8 @@ defmodule Deniro do
   again: deduplicate by `id` and version, the `modified` of an object or the `version` of
   a manifest record. A server with coarser dates than microseconds repeats more.
 
-  **Objects can be lost without an error.** A server that sends `more` without `next` is
-  followed with `added_after`, which can skip objects within the stream itself (see
-  `stream_objects/3`). The cursor does not bring those back.
+  A stream from a server that sends `more` without `next` repeats the objects of that
+  instant itself, as it continues from the cursor (see `stream_objects/3`).
 
   ## Telemetry
 
@@ -262,13 +261,14 @@ defmodule Deniro do
   **Raises `Deniro.Error`** while it is consumed if a request fails. The pages before
   that one were already emitted.
 
-  **Objects can be lost without an error.** If a server has more pages but sends no `next`,
-  the stream continues with `:added_after` set to the `date_added_last` of the page, as
-  section 3.5 describes. Objects that were added at that same instant but did not fit in the
-  page are then skipped, which a larger `:limit` makes less likely. If there is no such
-  date either the error is `:missing_cursor`. If the server repeats a page, sends 10 in a
-  row without objects, or a date that is not later than the last one, it is
-  `:pagination_loop`.
+  If a server has more pages but sends no `next`, the stream continues with `:added_after`
+  set to `cursor/1` of the page, as section 3.5 describes, so the objects of the page's last
+  instant come again. If the last date of a page is not later than the date before, that of
+  the page before or, for the first page, `:added_after`, the error is `:pagination_loop`,
+  with `cause: {:same_instant, date}`: either the page is all one instant and more of it may
+  follow, which a larger `:limit` can get past, or the server ignores `added_after`. If there
+  is no `date_added_last` either, the error is `:missing_cursor`. If the server repeats a
+  page, or sends 10 in a row without objects, it is `:pagination_loop`.
   """
   @spec stream_objects(Client.t(), collection_id :: String.t(), keyword()) ::
           Enumerable.t(Envelope.t())
