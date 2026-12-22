@@ -147,7 +147,7 @@ defmodule Deniro.V21 do
       | request: Req.Request.put_private(client.request, :deniro_deadline, deadline)
     }
 
-    poll(client, status_id, deadline, options[:interval], options[:max_interval])
+    poll(client, status_id, deadline, options[:interval], options[:max_interval], nil)
   end
 
   @spec delete_object(Client.t(), Collection.t() | String.t(), String.t(), keyword()) ::
@@ -256,28 +256,32 @@ defmodule Deniro.V21 do
          do: Status.from_map(map)
   end
 
-  defp poll(client, status_id, deadline, interval, max_interval) do
-    with {:ok, status} <- get_status(client, status_id) do
-      remaining = deadline - Clock.now(client.request)
+  # A request that the deadline cuts off, or leaves no time for, is a transport timeout.
+  defp poll(client, status_id, deadline, interval, max_interval, last) do
+    case get_status(client, status_id) do
+      {:ok, %Status{status: "complete"} = status} ->
+        {:ok, status}
 
-      cond do
-        status.status == "complete" ->
-          {:ok, status}
+      {:ok, status} ->
+        remaining = deadline - Clock.now(client.request)
 
-        remaining <= 0 ->
-          Error.new(:timeout, cause: %{status: status})
-
-        true ->
+        if remaining > 0 do
           # Between half and all of the interval, so that clients do not poll together.
           half = div(interval, 2)
+          wait = min(half + :rand.uniform(interval - half + 1) - 1, remaining)
+          Clock.sleep(client.request, wait)
+          poll(client, status_id, deadline, min(interval * 2, max_interval), max_interval, status)
+        else
+          Error.new(:timeout, cause: %{status: status})
+        end
 
-          Clock.sleep(
-            client.request,
-            min(half + :rand.uniform(interval - half + 1) - 1, remaining)
-          )
+      {:error, %Error{reason: :transport, cause: %Req.TransportError{reason: :timeout}}} = error ->
+        if Clock.now(client.request) >= deadline,
+          do: Error.new(:timeout, cause: %{status: last}),
+          else: error
 
-          poll(client, status_id, deadline, min(interval * 2, max_interval), max_interval)
-      end
+      error ->
+        error
     end
   end
 

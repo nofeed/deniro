@@ -324,6 +324,23 @@ defmodule Deniro.WriteTest do
       assert_raise Error, fn -> Deniro.await_status!(client(), "s", timeout: 1) end
     end
 
+    test "ends by its timeout while a request is in progress, with no status yet" do
+      body = JSON.encode!(@pending)
+
+      headers =
+        "content-type: application/taxii+json;version=2.1\r\ncontent-length: #{byte_size(body)}"
+
+      response = "HTTP/1.1 200 OK\r\n#{headers}\r\n\r\n#{body}"
+      client = Deniro.Client.new(url: Server.listen(response, 500), api_root: "/api1/")
+      started = System.monotonic_time(:millisecond)
+
+      assert {:error, %Error{reason: :timeout, cause: %{status: nil}} = error} =
+               Deniro.await_status(client, "s", timeout: 100)
+
+      assert System.monotonic_time(:millisecond) - started < 400
+      assert Exception.message(error) =~ "no status"
+    end
+
     # Load only makes the gaps longer, so the limits leave it room above.
     test "waits longer each time, up to max_interval" do
       gaps = fn options ->

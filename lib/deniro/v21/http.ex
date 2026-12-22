@@ -50,7 +50,7 @@ defmodule Deniro.V21.HTTP do
 
   # `result` is what `Req.request/1` returns, `answer` the response or exception in it.
   defp attempt(request, retries, metadata, attempt) do
-    {_ok_or_error, answer} = result = Req.request(request)
+    {_ok_or_error, answer} = result = request |> in_deadline() |> send_request()
 
     case retry(request, retries, answer, attempt) do
       {:retry, delay} ->
@@ -72,7 +72,10 @@ defmodule Deniro.V21.HTTP do
   # A retry has to be wanted, be one of `:max_retries`, end before the deadline of
   # `Deniro.await_status/3`, and fit in the `:max_retry_wait` of a stream.
   defp retry(request, retries, answer, attempt) do
-    with retry when retry not in [false, nil] <- retries.retry && retries.retry.(request, answer),
+    # As `Req` counts them, for `:retry` functions written for it.
+    counted = Req.Request.put_private(request, :req_retry_count, attempt - 1)
+
+    with retry when retry not in [false, nil] <- retries.retry && retries.retry.(counted, answer),
          true <- attempt <= retries.max_retries,
          delay = delay(retry, retries.retry_delay, answer, attempt - 1),
          true <- in_time?(request, delay) do
@@ -96,6 +99,22 @@ defmodule Deniro.V21.HTTP do
           "expected the :retry function to return a boolean or {:delay, milliseconds}, " <>
             "got: #{inspect(other)}"
   end
+
+  # A request of `Deniro.await_status/3` has to answer by its deadline, or is not sent.
+  defp in_deadline(request) do
+    case Req.Request.get_private(request, :deniro_deadline) do
+      nil ->
+        request
+
+      deadline ->
+        left = deadline - Clock.now(request)
+        timeout = min(Req.Request.get_option(request, :receive_timeout, 15_000), left)
+        if left > 0, do: Req.merge(request, receive_timeout: timeout), else: :no_time
+    end
+  end
+
+  defp send_request(:no_time), do: {:error, Req.TransportError.exception(reason: :timeout)}
+  defp send_request(request), do: Req.request(request)
 
   defp in_time?(request, delay) do
     case Req.Request.get_private(request, :deniro_deadline) do

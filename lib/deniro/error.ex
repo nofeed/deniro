@@ -15,7 +15,8 @@ defmodule Deniro.Error do
       its position in the list
     * `:partial_write` - some envelopes of `Deniro.add_objects/4` were added, then one failed,
       and the rest were not sent. `cause` is `%{statuses: statuses, unsent: count, error: error}`
-    * `:timeout` - `Deniro.await_status/3` gave up. `cause` is `%{status: last_status}`
+    * `:timeout` - `Deniro.await_status/3` gave up. `cause` is `%{status: last_status}`, or
+      `%{status: nil}` if no status came
     * `:retry_wait_exhausted` - a stream did not retry, because the wait would pass its
       `:max_retry_wait`. `cause` is `%{waited: milliseconds, max: milliseconds, error: error}`,
       with the error of the last attempt
@@ -26,7 +27,10 @@ defmodule Deniro.Error do
     * `:response_too_large` - the body is larger than the `:max_body_size` of the client
     * `:transport` - the request failed without a usable response
     * `:pagination_loop` - following the pages would not end: the server sent the same page
-      twice, 10 pages in a row without objects, or a date that is not later than the last
+      twice, or 10 pages in a row without objects. Or, without `next`, the last date of a page
+      was not later than that of the page before, or than `:added_after` for the first: `cause`
+      is `{:same_instant, date}`. The page is all one instant, and a larger `:limit` can get
+      past it
     * `:missing_cursor` - the server has more pages but does not say how to get them
 
   `status` is the HTTP status. `title`, `description`, `error_id`, `error_code`,
@@ -42,7 +46,7 @@ defmodule Deniro.Error do
       "not found (HTTP 404): No such collection"
   """
 
-  alias Deniro.Resource
+  alias Deniro.{Resource, Timestamp}
 
   @type reason ::
           :bad_request
@@ -172,8 +176,11 @@ defmodule Deniro.Error do
   defp describe(%{reason: :pagination_loop, cause: {:empty_pages, count}}),
     do: "the server sent #{count} pages in a row without objects, and has more"
 
-  defp describe(%{reason: :pagination_loop, cause: :date_not_later}),
-    do: "the server has more pages but its X-TAXII-Date-Added-Last is not later than before"
+  defp describe(%{reason: :pagination_loop, cause: {:same_instant, last}}),
+    do:
+      "the server has more pages, without next, but the X-TAXII-Date-Added-Last of this one, " <>
+        "#{Timestamp.format(last)}, is not later than before: the page is all one instant, " <>
+        "which a larger :limit can get past, unless the server ignores added_after"
 
   defp describe(%{reason: :pagination_loop}), do: "the server sent the same page twice"
 
@@ -196,6 +203,9 @@ defmodule Deniro.Error do
        do:
          "the stream waited #{waited} ms for retries, and the next would pass :max_retry_wait, " <>
            "#{max} ms: #{message(error)}"
+
+  defp describe(%{reason: :timeout, cause: %{status: nil}}),
+    do: "no status came before the timeout"
 
   defp describe(%{reason: :timeout, cause: %{status: status}}),
     do:

@@ -184,6 +184,19 @@ defmodule Deniro.PolitenessTest do
       assert {:ok, _} = Deniro.get_objects(client, "c")
       assert FakeClock.sleeps() == [0, 10, 20]
     end
+
+    test "a :retry function sees the retries made so far, as with Req" do
+      serve(3)
+      test = self()
+
+      retry = fn request, answer ->
+        send(test, {:count, Req.Request.get_private(request, :req_retry_count)})
+        match?(%Req.Response{status: 503}, answer)
+      end
+
+      assert {:ok, _} = Deniro.get_objects(client(req_options: [retry: retry]), "c")
+      assert Enum.map(1..4, fn _ -> receive(do: ({:count, count} -> count)) end) == [0, 1, 2, 3]
+    end
   end
 
   describe "telemetry" do
