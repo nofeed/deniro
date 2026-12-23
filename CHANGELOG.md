@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-23
+
+### Added
+
+- `Deniro.Decoder.Stix.with_raw/1`: decodes as `decode/1` does and keeps each object as sent next
+  to its struct, as `%{object: struct, raw: map}`. Use it as
+  `decoder: &Deniro.Decoder.Stix.with_raw/1`. The objects of a page take about 1.7 times the
+  memory they take with `decode/1`.
+
+### Changed
+
+- `mix.lock` has stix 0.5.3, the newest, so local checks test the adapter with it.
+- CI also runs every Monday at 06:00 UTC, and by hand, so a new stix release is tested even if
+  deniro has not changed.
+
 ## [0.5.1] - 2026-12-22
 
 ### Fixed
@@ -265,7 +280,8 @@ not valid, so the request is not retried.
   that cannot be decoded.
 - Retries that respect `Retry-After`, up to a limit, and telemetry events.
 
-[Unreleased]: https://github.com/nofeed/deniro/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/nofeed/deniro/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/nofeed/deniro/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/nofeed/deniro/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/nofeed/deniro/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/nofeed/deniro/compare/v0.4.0...v0.4.1

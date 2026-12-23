@@ -16,7 +16,7 @@ Add `deniro` to the dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:deniro, "~> 0.5.1"}
+    {:deniro, "~> 0.5.2"}
   ]
 end
 ```
@@ -135,9 +135,12 @@ The [`stix`](https://hex.pm/packages/stix) library decodes objects to structs. I
 dependency of deniro, so add it to your own:
 
 ```elixir
-{:deniro, "~> 0.5.1"},
+{:deniro, "~> 0.5.2"},
 {:stix, "~> 0.3"}
 ```
+
+CI tests the adapter with `stix` 0.3.0, the oldest allowed, and with the newest on Hex, on every
+change and every week.
 
 Then `Deniro.Decoder.Stix` is there, for a client or for one call. If deniro was compiled before
 you added `stix`, compile it again with `mix deps.compile deniro --force`.
@@ -148,6 +151,17 @@ client = Deniro.Client.new(url: "https://taxii.example.com", decoder: Deniro.Dec
 page.objects
 #=> [%Stix.V21.Indicator{...}, %Stix.V21.IPv4Addr{value: "198.51.100.3", ...}, ...]
 ```
+
+To store the objects as the server sent them too, decode with `Deniro.Decoder.Stix.with_raw/1`,
+which gives `%{object: struct, raw: map}` for each:
+
+```elixir
+client = Deniro.Client.new(url: url, decoder: &Deniro.Decoder.Stix.with_raw/1)
+```
+
+The maps are kept, so the objects of a page take about 1.7 times the memory they take with
+`Deniro.Decoder.Stix`: 16.5 MB instead of 9.7 MB for 10,000 indicators, and 22.8 MB instead of
+12.7 MB when copied to another process.
 
 Types that `stix` does not model yet become `Stix.V21.Unsupported`. An object that `stix` rejects
 is in `page.errors` as `{index, object, %Stix.Error{}}`, and the rest of the page is decoded.

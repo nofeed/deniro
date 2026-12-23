@@ -397,6 +397,11 @@ defmodule DeniroTest do
 
       refute_received {:request, _conn}
     end
+
+    # Run without stix by the "none" job of CI.
+    test "the stix adapter is there only with stix" do
+      assert Code.ensure_loaded?(Deniro.Decoder.Stix) == Code.ensure_loaded?(Stix.V21)
+    end
   end
 
   describe "requests" do
