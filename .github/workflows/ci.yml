@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The newest stix, which `~> 0.3` lets users take, even if deniro has not changed.
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read

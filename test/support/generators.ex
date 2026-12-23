@@ -25,6 +25,42 @@ defmodule Deniro.Generators do
     end
   end
 
+  @doc """
+  Like `objects/0`, with ids that are UUIDs and the other fields of their type, so that they
+  are valid STIX 2.1, or with one of those fields left out, or with `spec_version` 2.0.
+  """
+  def stix_objects do
+    gen all objects <- objects(),
+            missing <-
+              list_of(member_of([nil, "created", "name", "pattern"]), length: length(objects)) do
+      Enum.zip_with(objects, missing, fn object, missing ->
+        [type, number] = String.split(object.id, "--")
+        fields = Map.delete(stix_fields(type), missing)
+        id = "#{type}--00000000-0000-4000-8000-00000000000#{number}"
+        object |> Map.put(:id, id) |> Map.put(:fields, fields)
+      end)
+    end
+  end
+
+  defp stix_fields(type) do
+    fields = %{"created" => DateTime.to_iso8601(@modified), "name" => "#{type} 1"}
+
+    case type do
+      "indicator" ->
+        Map.merge(fields, %{
+          "pattern" => "[ipv4-addr:value = '198.51.100.3']",
+          "pattern_type" => "stix",
+          "valid_from" => "2025-01-01T00:00:00Z"
+        })
+
+      "malware" ->
+        Map.put(fields, "is_family", false)
+
+      "tool" ->
+        fields
+    end
+  end
+
   defp version do
     gen all type <- member_of(@types),
             number <- integer(1..4),

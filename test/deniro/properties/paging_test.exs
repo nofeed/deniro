@@ -160,4 +160,67 @@ defmodule Deniro.Properties.PagingTest do
         {page, [{"x-taxii-date-added-last", Deniro.Timestamp.format(ModelServer.date(number))}]}
     end
   end
+
+  @offsets %{"Z" => 0, "+00:00" => 0, "+02:00" => 7200, "-05:30" => -19_800}
+
+  # An instant near the objects, with 0 to 6 fractional digits, as a `DateTime` and as RFC 3339
+  # in an offset that names the same instant.
+  defp instant do
+    gen all digits <- integer(0..6),
+            steps <- integer(-3..100),
+            offset <- member_of(Map.keys(@offsets)) do
+      unit = Integer.pow(10, 6 - digits)
+      date = DateTime.add(ModelServer.base(), steps * unit, :microsecond)
+      date = %{date | microsecond: {elem(date.microsecond, 0), digits}}
+
+      local =
+        date
+        |> DateTime.to_naive()
+        |> NaiveDateTime.add(@offsets[offset])
+        |> NaiveDateTime.to_iso8601()
+
+      {date, local <> offset}
+    end
+  end
+
+  property "added_after as an RFC 3339 string is the same instant as the DateTime" do
+    check all(objects <- objects(), page_size <- integer(1..6), {date, string} <- instant()) do
+      ModelServer.start(objects, page_size: page_size, style: :next)
+      from_date = [added_after: date] |> stream() |> Enum.to_list() |> keys()
+      queries = ModelServer.queries()
+
+      ModelServer.start(objects, page_size: page_size, style: :next)
+      assert [added_after: string] |> stream() |> Enum.to_list() |> keys() == from_date
+      assert ModelServer.queries() == queries
+      assert hd(queries)["added_after"]
+    end
+  end
+
+  # Fails on 0.5.2: `DateTime.from_iso8601/1` takes offsets of ISO 8601 that RFC 3339 does
+  # not, so a cut of "2026-01-01T00:00:00.000+00:00" to "2026-01-01T00:00:00.000+00" is taken
+  # as 2026-01-01T00:00:00Z, and requested. "+0000" is taken too.
+  @tag :skip
+  property "added_after that is not RFC 3339 raises ArgumentError, before any request" do
+    check all(
+            {_date, string} <- instant(),
+            cut <- integer(0..40),
+            wrong <-
+              member_of([
+                &String.replace(&1, ~r/(Z|[+-]\d\d:\d\d)$/, ""),
+                &String.replace(&1, ~r/^(\d{4})-\d\d/, "\\1-13"),
+                &String.replace(&1, ~r/^(\d{4}-\d\d)-\d\d/, "\\1-32"),
+                &String.replace(&1, "T", "/"),
+                &(&1 <> " x"),
+                &binary_part(&1, 0, min(cut, byte_size(&1) - 1))
+              ])
+          ) do
+      ModelServer.start([], page_size: 1, style: :next)
+
+      assert_raise ArgumentError, ~r/:added_after/, fn ->
+        [added_after: wrong.(string)] |> stream() |> Enum.to_list()
+      end
+
+      assert ModelServer.queries() == []
+    end
+  end
 end

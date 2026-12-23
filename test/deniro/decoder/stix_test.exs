@@ -4,7 +4,7 @@ if Code.ensure_loaded?(Deniro.Decoder.Stix) do
 
     import Deniro.Server, only: [client: 1, respond: 3]
 
-    alias Deniro.{Envelope, Server, UpcaseDecoder, Versions}
+    alias Deniro.{Decoder, Envelope, Server, UpcaseDecoder, Versions}
     alias Stix.V21.{Indicator, IPv4Addr, Unsupported}
 
     @indicator %{
@@ -55,6 +55,20 @@ if Code.ensure_loaded?(Deniro.Decoder.Stix) do
 
       assert {:ok, envelope} = Deniro.get_object(client, "c", "o")
       assert_decoded(envelope)
+    end
+
+    test "with_raw/1 keeps each object as sent next to its struct" do
+      client = client(decoder: &Decoder.Stix.with_raw/1)
+      assert {:ok, %Envelope{objects: objects, errors: errors}} = Deniro.get_objects(client, "c")
+
+      assert [
+               %{object: %Indicator{}, raw: @indicator},
+               %{object: %IPv4Addr{value: "198.51.100.3"}, raw: @address},
+               %{object: %Unsupported{}, raw: @custom}
+             ] = objects
+
+      assert [{2, @bad_address, %Stix.Error{path: ["value"]}}, {4, "junk", :not_an_object}] =
+               errors
     end
 
     test "decodes a stream, given for one call over the client's decoder" do

@@ -4,7 +4,8 @@ defmodule Deniro.ModelServer do
   properties. Its state is in the test's process, where `Req.Test` runs the stub.
 
   An object is `%{id:, type:, modified:, spec_version:, date_added:}`, where `modified` is
-  a `DateTime` and `date_added` is in microseconds after `base/0`.
+  a `DateTime` and `date_added` is in microseconds after `base/0`. Its optional `fields` are
+  sent too, such as those that make it valid STIX.
 
   Options of `start/2`:
 
@@ -26,12 +27,15 @@ defmodule Deniro.ModelServer do
       page_size: Keyword.fetch!(options, :page_size),
       style: Keyword.fetch!(options, :style),
       additions: Keyword.get(options, :additions, %{}),
-      requests: 0
+      queries: []
     }
 
     Process.put(__MODULE__, state)
     Req.Test.stub(Server, &handle/1)
   end
+
+  @doc "The query strings of the requests so far, as maps, oldest first."
+  def queries, do: Enum.reverse(Process.get(__MODULE__).queries)
 
   @doc "The objects now in the collection."
   def objects, do: Process.get(__MODULE__).objects
@@ -132,10 +136,15 @@ defmodule Deniro.ModelServer do
     offset = if state.style == :next, do: String.to_integer(query["next"] || "0"), else: 0
     page = Enum.slice(selected, offset, size)
     more = offset + length(page) < length(selected)
-    requests = state.requests + 1
+    requests = length(state.queries) + 1
 
     additions = Map.get(state.additions, requests, [])
-    Process.put(__MODULE__, %{state | requests: requests, objects: state.objects ++ additions})
+
+    Process.put(__MODULE__, %{
+      state
+      | objects: state.objects ++ additions,
+        queries: [query | state.queries]
+    })
 
     body = %{
       objects: Enum.map(page, &json/1),
@@ -158,11 +167,11 @@ defmodule Deniro.ModelServer do
   defp header_date(object), do: object.date_added |> date() |> Deniro.Timestamp.format()
 
   defp json(object) do
-    %{
+    Map.merge(Map.get(object, :fields, %{}), %{
       "type" => object.type,
       "id" => object.id,
       "modified" => DateTime.to_iso8601(object.modified),
       "spec_version" => object.spec_version
-    }
+    })
   end
 end
