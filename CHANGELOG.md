@@ -17,7 +17,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
-- `mix.lock` has stix 0.5.3, the newest, so local checks test the adapter with it.
+- `mix.lock` has stix 0.5.4, the newest, so local checks test the adapter with it.
 - CI also runs every Monday at 06:00 UTC, and by hand, so a new stix release is tested even if
   deniro has not changed.
 
