@@ -21,7 +21,8 @@ All notable changes to this project are documented here. The format is based on
 
 - CI installs devenv from the nixpkgs revision in `devenv.lock`, as the devenv of the newest
   nixpkgs does not build.
-- `mix.lock` has stix 0.6.1, the newest, so local checks test the adapter with it.
+- `mix.lock` has stix 0.6.2, the newest, so local checks test the adapter with it, and mint 1.12.2,
+  which fixes CVE-2026-155482. Applications have their own lock: run `mix deps.update mint` there.
 - The README and the docs of `:api_root_elsewhere` say what to do when a server behind a proxy, such
   as OpenCTI, names its internal address: pass its API root URL to `Deniro.open/2`.
 
