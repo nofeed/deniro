@@ -26,7 +26,7 @@ defmodule Deniro.V21.Filters do
   end
 
   defp param(:added_after, value) do
-    case Timestamp.parse(value) do
+    case Timestamp.parse_input(value) do
       {:ok, datetime} -> Timestamp.format(datetime)
       :error -> raise ArgumentError, "expected :added_after to be a DateTime or RFC 3339 string"
     end

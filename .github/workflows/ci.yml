@@ -31,8 +31,10 @@ jobs:
       - uses: cachix/cachix-action@v16
         with:
           name: devenv
+      # The revision of nixpkgs-src in devenv.lock, to change when that does. The devenv of the
+      # newest nixpkgs may not build.
       - name: Install devenv
-        run: nix profile add nixpkgs#devenv
+        run: nix profile add github:NixOS/nixpkgs/5845f98838c97f955775009bea141c8e442b692c#devenv
       - uses: actions/cache@v4
         with:
           path: |

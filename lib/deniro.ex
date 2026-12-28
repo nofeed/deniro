@@ -115,7 +115,9 @@ defmodule Deniro do
       pass it to `open/2`, which checks it. If it is on another host, the credentials go
       there, which is the caller's choice
     * `:api_root_elsewhere` - the `default` is on another scheme, host or port. It is not
-      requested, because the credentials only go where the URL given does
+      requested, because the credentials only go where the URL given does. A server behind a
+      proxy can name its internal address. Pass its API root URL instead, for OpenCTI
+      `https://<host>/taxii2/root/`
     * `:invalid_api_root` - the `default` cannot be used in itself: it is not a string, or is
       over 2,048 bytes, or is malformed, or has credentials, a query or a fragment. It is not
       requested either

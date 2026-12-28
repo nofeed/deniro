@@ -39,7 +39,7 @@ defmodule Deniro.V21.Pages do
 
         # The first page has to be later than the caller's `:added_after`.
         previous_last =
-          case Timestamp.parse(options[:added_after]) do
+          case Timestamp.parse_input(options[:added_after]) do
             {:ok, date} -> date
             :error -> nil
           end

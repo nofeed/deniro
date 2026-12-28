@@ -196,10 +196,6 @@ defmodule Deniro.Properties.PagingTest do
     end
   end
 
-  # Fails on 0.5.2: `DateTime.from_iso8601/1` takes offsets of ISO 8601 that RFC 3339 does
-  # not, so a cut of "2026-01-01T00:00:00.000+00:00" to "2026-01-01T00:00:00.000+00" is taken
-  # as 2026-01-01T00:00:00Z, and requested. "+0000" is taken too.
-  @tag :skip
   property "added_after that is not RFC 3339 raises ArgumentError, before any request" do
     check all(
             {_date, string} <- instant(),
