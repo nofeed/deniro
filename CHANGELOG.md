@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-28
+
+### Fixed
+
+- `:added_after` strings are exactly RFC 3339 `date-time`. Lower case `t` and `z` and the offset
+  `-00:00`, which raised `ArgumentError`, are accepted. A leap second (`23:59:60Z`) still raises, as
+  `DateTime` does not have it.
+- **Behaviour change**: `:added_after` strings that were accepted before now raise `ArgumentError`:
+  offsets such as `+00` and `+0000`, a space instead of `T`, a comma before the fraction, and a sign
+  before the year. So does a string or `DateTime` whose year in UTC is before 0000 or after 9999.
+
+### Changed
+
+- CI installs devenv from the nixpkgs revision in `devenv.lock`, as the devenv of the newest
+  nixpkgs does not build.
+- `mix.lock` has stix 0.6.2, the newest, so local checks test the adapter with it, and mint 1.12.2,
+  which fixes CVE-2026-155482. Applications have their own lock: run `mix deps.update mint` there.
+- The README and the docs of `:api_root_elsewhere` say what to do when a server behind a proxy, such
+  as OpenCTI, names its internal address: pass its API root URL to `Deniro.open/2`.
+
 ## [0.5.2] - 2026-12-23
 
 ### Added
@@ -280,7 +300,8 @@ not valid, so the request is not retried.
   that cannot be decoded.
 - Retries that respect `Retry-After`, up to a limit, and telemetry events.
 
-[Unreleased]: https://github.com/nofeed/deniro/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/nofeed/deniro/compare/v0.5.3...HEAD
+[0.5.3]: https://github.com/nofeed/deniro/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/nofeed/deniro/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/nofeed/deniro/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/nofeed/deniro/compare/v0.4.1...v0.5.0

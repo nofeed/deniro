@@ -16,7 +16,7 @@ Add `deniro` to the dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:deniro, "~> 0.5.2"}
+    {:deniro, "~> 0.5.3"}
   ]
 end
 ```
@@ -34,6 +34,9 @@ root:
 page.objects
 #=> [%{"type" => "indicator", "id" => "indicator--...", ...}, ...]
 ```
+
+A server behind a proxy can name its internal address. Pass its API root URL instead, for OpenCTI
+`https://<host>/taxii2/root/`.
 
 To choose the API root, `Deniro.discover/1` lists those of a server, and `Deniro.Client.new/1`
 builds a client for one, without a request:
@@ -135,7 +138,7 @@ The [`stix`](https://hex.pm/packages/stix) library decodes objects to structs. I
 dependency of deniro, so add it to your own:
 
 ```elixir
-{:deniro, "~> 0.5.2"},
+{:deniro, "~> 0.5.3"},
 {:stix, "~> 0.3"}
 ```
 

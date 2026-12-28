@@ -206,6 +206,13 @@ defmodule DeniroTest do
       end
     end
 
+    test "date headers can be ISO 8601 that is not RFC 3339" do
+      stub_body(%{}, [{"x-taxii-date-added-last", "2016-11-03 14:30:59+02"}])
+
+      assert {:ok, %Envelope{date_added_last: ~U[2016-11-03 12:30:59Z]}} =
+               Deniro.get_objects(client(), "c")
+    end
+
     test "a date header that is not a timestamp is nil" do
       stub_body(%{}, [{"x-taxii-date-added-last", "timestamp"}])
       assert {:ok, %Envelope{date_added_last: nil}} = Deniro.get_objects(client(), "c")
@@ -641,6 +648,47 @@ defmodule DeniroTest do
 
       assert_received {:request, conn}
       assert query(conn) == %{"added_after" => "2026-01-02T01:04:05.500000Z"}
+    end
+
+    test "added_after takes every form of an RFC 3339 date-time" do
+      capture()
+
+      for {string, sent} <- [
+            {"2026-01-01t00:00:00z", "2026-01-01T00:00:00.000000Z"},
+            {"2026-01-01T00:00:00-00:00", "2026-01-01T00:00:00.000000Z"},
+            {"2026-01-01T00:00:00.123456999999-05:30", "2026-01-01T05:30:00.123456Z"},
+            {"0000-01-01T00:00:00Z", "0000-01-01T00:00:00.000000Z"},
+            {"9999-12-31T23:59:59Z", "9999-12-31T23:59:59.000000Z"}
+          ] do
+        Deniro.get_objects(client(), "c", added_after: string)
+        assert_received {:request, conn}
+        assert query(conn) == %{"added_after" => sent}
+      end
+    end
+
+    test "added_after that is not an RFC 3339 date-time, or not one in UTC, raises" do
+      capture()
+
+      for value <- [
+            "2026-01-01T00:00:00+00",
+            "2026-01-01T00:00:00+0000",
+            "2026-01-01 00:00:00Z",
+            "-2026-01-01T00:00:00Z",
+            "+2026-01-01T00:00:00Z",
+            "2026-01-01T00:00:00,5Z",
+            "2026-01-01T00:00:00.Z",
+            "2026-01-01T00:00:00Z\n",
+            "0000-01-01T00:00:00+01:00",
+            "9999-12-31T23:59:59-01:00",
+            ~U[-2026-01-01 00:00:00Z],
+            DateTime.add(~U[9999-12-31 23:59:59Z], 1, :second)
+          ] do
+        assert_raise ArgumentError, ~r/:added_after/, fn ->
+          Deniro.get_objects(client(), "c", added_after: value)
+        end
+      end
+
+      refute_received {:request, _conn}
     end
 
     test "options that are not valid raise" do

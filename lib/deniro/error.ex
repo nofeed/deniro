@@ -42,7 +42,9 @@ defmodule Deniro.Error do
       go there, which is the caller's choice
     * `:api_root_elsewhere` - the `default` API root that `Deniro.open/2` found is on another
       scheme, host or port than its URL, so the credentials were not sent there. `cause` is
-      `%{api_root: url}`, without credentials. To use it, build a `Deniro.Client` for its host
+      `%{api_root: url}`, without credentials. To use it, build a `Deniro.Client` for its host.
+      A server behind a proxy can name its internal address. Pass its API root URL instead, for
+      OpenCTI `https://<host>/taxii2/root/`
     * `:invalid_api_root` - the `default` API root that `Deniro.open/2` found cannot be used in
       itself: it is not a string, or is over 2,048 bytes, or is malformed, or has credentials, a
       query or a fragment. `cause` is `%{api_root: url}`, without credentials, or the value as
