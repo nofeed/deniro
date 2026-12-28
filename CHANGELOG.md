@@ -11,7 +11,8 @@ All notable changes to this project are documented here. The format is based on
 ### Fixed
 
 - `:added_after` strings are exactly RFC 3339 `date-time`. Lower case `t` and `z` and the offset
-  `-00:00`, which raised `ArgumentError`, are accepted.
+  `-00:00`, which raised `ArgumentError`, are accepted. A leap second (`23:59:60Z`) still raises, as
+  `DateTime` does not have it.
 - **Behaviour change**: `:added_after` strings that were accepted before now raise `ArgumentError`:
   offsets such as `+00` and `+0000`, a space instead of `T`, a comma before the fraction, and a sign
   before the year. So does a string or `DateTime` whose year in UTC is before 0000 or after 9999.
