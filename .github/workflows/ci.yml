@@ -26,16 +26,16 @@ jobs:
         # dependency. 0.3.0: the adapter with the oldest stix it allows.
         stix: [newest, none, 0.3.0]
     steps:
-      - uses: actions/checkout@v5
-      - uses: cachix/install-nix-action@v31
-      - uses: cachix/cachix-action@v16
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      - uses: cachix/cachix-action@3ba601ff5bbb07c7220846facfa2cd81eeee15a1 # v16
         with:
           name: devenv
       # The revision of nixpkgs-src in devenv.lock, to change when that does. The devenv of the
       # newest nixpkgs may not build.
       - name: Install devenv
         run: nix profile add github:NixOS/nixpkgs/5845f98838c97f955775009bea141c8e442b692c#devenv
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             deps
